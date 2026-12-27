@@ -29,7 +29,8 @@ jobs:
       - name: Install Android build components
         run: |
           yes | sdkmanager --licenses
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.31.6"
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865" "cmake;3.31.6"
+          ln -sfn "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
 
       - name: Clone latest available exteraGram source
         run: |
@@ -39,7 +40,6 @@ jobs:
         working-directory: upstream
         run: |
           sed -i 's/^APP_PACKAGE=.*/APP_PACKAGE=com.fenrir.messenger/' gradle.properties
-          sed -i 's/compileSdkVersion 37/compileSdkVersion 36/' TMessagesProj/build.gradle
           sed -i 's/android:label="@string\/exteraAppName"/android:label="FENRIR"/' TMessagesProj/src/main/AndroidManifest.xml
           python3 - <<'PY'
           import json
