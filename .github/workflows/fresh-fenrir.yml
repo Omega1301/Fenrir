@@ -40,7 +40,7 @@ jobs:
         working-directory: upstream
         run: |
           sed -i 's/^APP_PACKAGE=.*/APP_PACKAGE=com.fenrir.messenger/' gradle.properties
-          sed -i 's/android:label="@string\/exteraAppName"/android:label="FENRIR"/' TMessagesProj/src/main/AndroidManifest.xml
+          find TMessagesProj -name AndroidManifest.xml -print0 | xargs -0 sed -i 's/android:label="@string\/exteraAppName"/android:label="FENRIR"/g'
           python3 - <<'PY'
           import json
           from pathlib import Path
