@@ -1,4 +1,4 @@
-name: Build release APK
+name: FENRIR Android APK build
 on:
   push:
 
