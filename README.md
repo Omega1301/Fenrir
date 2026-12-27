@@ -1,4 +1,6 @@
-# AyuGram for Android
+# FENRIR for Android
+
+A personal Android Telegram client fork based on AyuGram.
 
 ![AyuGram Logo](.github/AyuGram.png)
 
