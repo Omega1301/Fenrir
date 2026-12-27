@@ -75,20 +75,21 @@ jobs:
         working-directory: upstream
         run: |
           mkdir -p TMessagesProj/config
+          KEY_PASS="$(openssl rand -hex 24)"
           keytool -genkeypair -v \
             -keystore TMessagesProj/config/exteraGram.jks \
-            -storepass fenrir-test-store \
+            -storepass "$KEY_PASS" \
             -alias fenrir \
-            -keypass fenrir-test-key \
+            -keypass "$KEY_PASS" \
             -dname "CN=FENRIR Test Build" \
             -keyalg RSA -keysize 2048 -validity 10000
-          cat > API_KEYS <<'EOF'
+          cat > API_KEYS <<EOF
           APP_ID = 6
           APP_HASH = "eb06d4abfb49dc3eeb1aeb98ae0f581e"
           MAPS_V2_API = ""
-          SIGNING_KEY_PASSWORD = fenrir-test-key
+          SIGNING_KEY_PASSWORD = $KEY_PASS
           SIGNING_KEY_ALIAS = fenrir
-          SIGNING_KEY_STORE_PASSWORD = fenrir-test-store
+          SIGNING_KEY_STORE_PASSWORD = $KEY_PASS
           EOF
 
       - name: Build FENRIR arm64 APK
