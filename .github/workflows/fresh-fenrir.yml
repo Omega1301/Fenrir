@@ -102,6 +102,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: FENRIR-13.2.2-ARM64-TEST
-          path: upstream/TMessagesProj/build/outputs/apk/lite/arm64/debug/*.apk
+          path: upstream/TMessagesProj/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 30
