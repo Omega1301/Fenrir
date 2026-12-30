@@ -12,3 +12,6 @@ GitHub Actions builds a debug APK on pushes to the default branch and via manual
 
 ## Important
 This is an early prototype. The remote catalogue, authenticated upload service, update checks, app metadata editor, signing/release pipeline, and theme editor are not implemented yet. Android may require permission to install unknown apps.
+
+
+Build workflow trigger check: 2026-12-30T06:18:54.135Z
