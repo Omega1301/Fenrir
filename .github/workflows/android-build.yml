@@ -1,10 +1,13 @@
-name: FENRIR Manager Android APK
+name: FENRIR Manager APK
+
 on:
   push:
     branches: [rewrite]
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
