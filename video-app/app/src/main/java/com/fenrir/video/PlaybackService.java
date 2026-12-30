@@ -103,14 +103,18 @@ public class PlaybackService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         int icon = playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play;
         String label = playing ? "Pause" : "Play";
-        Intent stop = new Intent(this, PlaybackService.class).setAction(ACTION_STOP);\n        PendingIntent stopIntent = PendingIntent.getService(this, 3, stop,\n                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);\n        return new NotificationCompat.Builder(this, CHANNEL_ID)
+        Intent stop = new Intent(this, PlaybackService.class).setAction(ACTION_STOP);
+        PendingIntent stopIntent = PendingIntent.getService(this, 3, stop,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle("FENRIR Video")
                 .setContentText(title)
                 .setContentIntent(content)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .addAction(icon, label, controlIntent)\n                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopIntent)
+                .addAction(icon, label, controlIntent)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopIntent)
                 .setStyle(new MediaStyle().setMediaSession(mediaSession.getSessionToken())
                         .setShowActionsInCompactView(0))
                 .build();
@@ -127,7 +131,8 @@ public class PlaybackService extends Service {
     }
 
     @Override public void onDestroy() {
-        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();\n        if (mediaSession != null) {
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        if (mediaSession != null) {
             mediaSession.setActive(false);
             mediaSession.release();
         }
