@@ -2,7 +2,7 @@ name: FENRIR Video APK
 
 on:
   push:
-    branches: [fenrir-video]
+    branches: [rewrite, fenrir-video]
     paths:
       - 'video-app/**'
       - '.github/workflows/fenrir-video.yml'
