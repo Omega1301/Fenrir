@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "vaultName": "FENRIR Private Vault",
+  "generatedAtEpochMs": 1767000000000,
+  "categories": [
+    { "id": "utilities", "name": "Utilities", "rune": "ᚠ" },
+    { "id": "media", "name": "Media", "rune": "ᛉ" },
+    { "id": "tools", "name": "Tools", "rune": "ᚹ" }
+  ],
+  "apps": [
+    {
+      "id": "example-app-1",
+      "packageName": "com.example.yourapp",
+      "name": "Your App Name",
+      "developer": "Omega1301",
+      "category": "Utilities",
+      "shortDescription": "One-line summary of your private Android app.",
+      "description": "Full description displayed on the app detail screen.",
+      "iconUrl": "https://your-host.example/icons/yourapp.png",
+      "screenshotUrls": [
+        "https://your-host.example/shots/1.png",
+        "https://your-host.example/shots/2.png"
+      ],
+      "latestRelease": {
+        "versionName": "1.0.0",
+        "versionCode": 1,
+        "apkUrl": "https://your-host.example/apks/yourapp-1.0.0.apk",
+        "sha256": "REPLACE_WITH_64_CHAR_LOWERCASE_SHA256_CHECKSUM",
+        "sizeBytes": 12582912,
+        "minAndroidSdk": 26,
+        "changelog": "Initial release."
+      },
+      "featured": true,
+      "published": true,
+      "tags": ["private", "fenrir"],
+      "sourceType": "REMOTE"
+    }
+  ],
+  "announcements": [
+    {
+      "id": "ann-001",
+      "title": "Welcome to FENRIR Vault",
+      "message": "Your private catalogue feed is connected.",
+      "type": "ANNOUNCEMENT"
+    }
+  ]
+}

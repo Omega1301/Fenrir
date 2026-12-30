@@ -1,0 +1,31 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle Nordic diamond frame -->
+    <path
+        android:pathData="M54,20 L84,54 L54,88 L24,54 Z"
+        android:strokeWidth="1.6"
+        android:strokeColor="#3A4656"
+        android:fillColor="#00000000" />
+    <!-- Geometric Fenrir Wolf Head Crest -->
+    <path
+        android:pathData="M34,30 L43,43 L54,39 L65,43 L74,30 L71,52 L64,66 L54,78 L44,66 L37,52 Z"
+        android:fillColor="#CFD8E3" />
+    <!-- Inner forehead shadow chisel -->
+    <path
+        android:pathData="M54,39 L61,48 L54,57 L47,48 Z"
+        android:fillColor="#0E131A" />
+    <!-- Snout bridge -->
+    <path
+        android:pathData="M54,59 L60,67 L54,74 L48,67 Z"
+        android:fillColor="#0E131A" />
+    <!-- Piercing wolf eyes -->
+    <path
+        android:pathData="M41,51 L48,54 L43,56 Z"
+        android:fillColor="#080A0E" />
+    <path
+        android:pathData="M67,51 L60,54 L65,56 Z"
+        android:fillColor="#080A0E" />
+</vector>

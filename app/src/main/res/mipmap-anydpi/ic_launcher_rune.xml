@@ -1,0 +1,4 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_fenrir_bg_obsidian" />
+    <item android:drawable="@drawable/ic_fenrir_fg_rune" />
+</layer-list>
