@@ -35,6 +35,7 @@ public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private LinearLayout toolbar;
     private boolean isPlaying = false;
+    private String lastMediaTitle = "";
     private boolean receiverRegistered = false;
 
     private final BroadcastReceiver mediaControlReceiver = new BroadcastReceiver() {
@@ -181,11 +182,14 @@ public class MainActivity extends AppCompatActivity {
     private class FenrirBridge {
         @JavascriptInterface public void playbackChanged(boolean playing, String title) {
             runOnUiThread(() -> {
+                String safeTitle = title == null ? "Facebook video" : title;
+                if (isPlaying == playing && (!playing || safeTitle.equals(lastMediaTitle))) return;
                 isPlaying = playing;
+                lastMediaTitle = safeTitle;
                 Intent service = new Intent(MainActivity.this, PlaybackService.class);
                 service.setAction(PlaybackService.ACTION_UPDATE);
                 service.putExtra(PlaybackService.EXTRA_PLAYING, playing);
-                service.putExtra(PlaybackService.EXTRA_TITLE, title == null ? "Facebook video" : title);
+                service.putExtra(PlaybackService.EXTRA_TITLE, safeTitle);
                 if (Build.VERSION.SDK_INT >= 26) ContextCompat.startForegroundService(MainActivity.this, service);
                 else startService(service);
             });
