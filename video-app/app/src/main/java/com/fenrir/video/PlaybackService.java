@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Intent;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
@@ -21,6 +22,7 @@ public class PlaybackService extends Service {
     public static final String ACTION_MEDIA_CONTROL = "com.fenrir.video.MEDIA_CONTROL";
     public static final String ACTION_PAUSE = "com.fenrir.video.PAUSE";
     public static final String ACTION_PLAY = "com.fenrir.video.PLAY";
+    public static final String ACTION_STOP = "com.fenrir.video.STOP";
     public static final String EXTRA_PLAYING = "playing";
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_CONTROL = "control";
@@ -30,6 +32,7 @@ public class PlaybackService extends Service {
     private MediaSessionCompat mediaSession;
     private boolean playing;
     private String title = "Facebook video";
+    private PowerManager.WakeLock wakeLock;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -41,9 +44,19 @@ public class PlaybackService extends Service {
             @Override public void onStop() { sendControl("pause"); stopSelf(); }
         });
         mediaSession.setActive(true);
+        PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+        if (power != null) {
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FENRIR:VideoPlayback");
+            wakeLock.setReferenceCounted(false);
+        }
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent != null && (ACTION_PAUSE.equals(intent.getAction()) || ACTION_PLAY.equals(intent.getAction()))) {
             sendControl(ACTION_PAUSE.equals(intent.getAction()) ? "pause" : "play");
             return START_NOT_STICKY;
@@ -93,14 +106,14 @@ public class PlaybackService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         int icon = playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play;
         String label = playing ? "Pause" : "Play";
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
+        Intent stop = new Intent(this, PlaybackService.class).setAction(ACTION_STOP);\n        PendingIntent stopIntent = PendingIntent.getService(this, 3, stop,\n                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);\n        return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle("FENRIR Video")
                 .setContentText(title)
                 .setContentIntent(content)
-                .setOngoing(playing)
+                .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .addAction(icon, label, controlIntent)
+                .addAction(icon, label, controlIntent)\n                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopIntent)
                 .setStyle(new MediaStyle().setMediaSession(mediaSession.getSessionToken())
                         .setShowActionsInCompactView(0))
                 .build();
@@ -117,7 +130,7 @@ public class PlaybackService extends Service {
     }
 
     @Override public void onDestroy() {
-        if (mediaSession != null) {
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();\n        if (mediaSession != null) {
             mediaSession.setActive(false);
             mediaSession.release();
         }
