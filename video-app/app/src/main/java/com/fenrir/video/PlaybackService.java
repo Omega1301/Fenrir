@@ -66,12 +66,9 @@ public class PlaybackService extends Service {
             String nextTitle = intent.getStringExtra(EXTRA_TITLE);
             if (nextTitle != null && !nextTitle.trim().isEmpty()) title = nextTitle;
             updateSession();
-            if (playing) {
-                startForeground(NOTIFICATION_ID, buildNotification());
-            } else {
-                stopForeground(true);
-                stopSelf();
-            }
+            if (playing && wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire();
+            if (!playing && wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+            startForeground(NOTIFICATION_ID, buildNotification());
         }
         return START_NOT_STICKY;
     }
