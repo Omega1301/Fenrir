@@ -12,7 +12,17 @@ Create a GitHub **Fine-grained Personal Access Token** scoped ONLY to:
 - Repository: `Omega1301/Fenrir-Algiz`
 - Permission: `Contents: Read-only` (metadata read is included automatically).
 
-## Deploy (e.g. Cloud Run)
+## Deploy Option 1 — Render Free Tier (Recommended Blueprint)
+A ready-to-use `render.yaml` Blueprint is included at the repository root.
+1. Open Render Dashboard → **New → Blueprint** → connect `Omega1301/Fenrir` (branch `rewrite`).
+2. Render creates web service `fenrir-release-proxy` (`plan: free`, Docker, health check `/health`).
+3. Set `GITHUB_READ_TOKEN` (fine-grained PAT, `Contents: Read` only on `Omega1301/Fenrir-Algiz`) in Render Environment Variables.
+4. Once live, verify:
+   - `curl https://<your-render-host>.onrender.com/health`
+   - `curl https://<your-render-host>.onrender.com/catalogue.json`
+   - `curl -H "Range: bytes=0-1023" -I https://<your-render-host>.onrender.com/releases/<assetId>/<apkName>`
+
+## Deploy Option 2 — Cloud Run
 ```bash
 gcloud run deploy fenrir-release-proxy \
   --source backend/release-proxy \
@@ -21,7 +31,6 @@ gcloud run deploy fenrir-release-proxy \
   --set-env-vars GITHUB_REPO=Omega1301/Fenrir-Algiz \
   --set-secrets GITHUB_READ_TOKEN=fenrir-github-read-token:latest
 ```
-*(Or deploy the `Dockerfile` on Railway / Render / Fly.io with the same env vars from `.env.example`.)*
 
 ## Configure FENRIR Manager
 1. Open **FENRIR Manager → Admin → Backend**.

@@ -32,6 +32,10 @@ android {
         versionCode envOrProp('FENRIR_MANAGER_VERSION_CODE', '2').toInteger()
         versionName envOrProp('FENRIR_MANAGER_VERSION_NAME', '1.0.0')
 
+        def proxyUrl = envOrProp('FENRIR_RELEASE_PROXY_URL', '')
+        buildConfigField 'String', 'RELEASE_PROXY_URL', "\"${proxyUrl.replace('"', '\\"')}\""
+        buildConfigField 'boolean', 'PERSISTENT_SIGNING_CONFIGURED', "${hasMgrKeystore}"
+
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         vectorDrawables {
             useSupportLibrary true
@@ -67,6 +71,19 @@ android {
             if (hasMgrKeystore) {
                 signingConfig signingConfigs.persistent
             }
+        }
+    }
+
+    gradle.taskGraph.whenReady { graph ->
+        def wantsRelease = graph.allTasks.any { task ->
+            task.project == project && task.name.toLowerCase().contains('release') &&
+                (task.name.toLowerCase().contains('assemble') || task.name.toLowerCase().contains('bundle') || task.name.toLowerCase().contains('package'))
+        }
+        if (wantsRelease && !hasMgrKeystore) {
+            throw new GradleException(
+                'Refusing to build a FENRIR Manager release APK without persistent signing credentials ' +
+                '(FENRIR_MANAGER_KEYSTORE_PATH, FENRIR_MANAGER_KEYSTORE_PASSWORD, FENRIR_MANAGER_KEY_ALIAS, FENRIR_MANAGER_KEY_PASSWORD).'
+            )
         }
     }
 

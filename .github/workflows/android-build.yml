@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    name: Test & Build Debug APK
+    name: Test, Sign & Publish Manager APK
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -34,53 +34,141 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      - name: Configure monotonic version and permanent signing
+        env:
+          KEYSTORE_B64: ${{ secrets.FENRIR_MANAGER_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.FENRIR_MANAGER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS_VAL: ${{ secrets.FENRIR_MANAGER_KEY_ALIAS }}
+          KEY_PASS_VAL: ${{ secrets.FENRIR_MANAGER_KEY_PASSWORD }}
+        run: |
+          VCODE=$((100 + GITHUB_RUN_NUMBER))
+          VNAME="1.1.${GITHUB_RUN_NUMBER}"
+          echo "FENRIR_MANAGER_VERSION_CODE=${VCODE}" >> "$GITHUB_ENV"
+          echo "FENRIR_MANAGER_VERSION_NAME=${VNAME}" >> "$GITHUB_ENV"
+          echo "Manager Version: ${VNAME} (versionCode=${VCODE})"
+
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS_VAL" ] && [ -n "$KEY_PASS_VAL" ]; then
+            KS_PATH="$RUNNER_TEMP/fenrir-manager-release.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KS_PATH"
+            test -s "$KS_PATH"
+            chmod 600 "$KS_PATH"
+            if ! keytool -list -keystore "$KS_PATH" -storepass "$KEYSTORE_PASS" -alias "$KEY_ALIAS_VAL" >/dev/null 2>&1; then
+              echo "::error::Decoded Manager release keystore could not be opened with the configured alias/password."
+              rm -f "$KS_PATH"
+              exit 1
+            fi
+            echo "FENRIR_MANAGER_KEYSTORE_PATH=${KS_PATH}" >> "$GITHUB_ENV"
+            echo "FENRIR_MANAGER_KEYSTORE_PASSWORD=${KEYSTORE_PASS}" >> "$GITHUB_ENV"
+            echo "FENRIR_MANAGER_KEY_ALIAS=${KEY_ALIAS_VAL}" >> "$GITHUB_ENV"
+            echo "FENRIR_MANAGER_KEY_PASSWORD=${KEY_PASS_VAL}" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=persistent" >> "$GITHUB_ENV"
+            echo "Permanent Manager signing keystore validated and loaded from GitHub Secrets."
+          elif [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            echo "SIGNING_MODE=ephemeral-debug" >> "$GITHUB_ENV"
+            echo "PR validation only: debug signing is permitted, but no release will be published."
+          else
+            echo "::error::Permanent Manager release signing is not configured. Refusing to publish a debug-signed release."
+            exit 1
+          fi
+
+      - name: Run release proxy tests
+        run: node --test backend/release-proxy/server.test.mjs
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
-
-      - name: Verify APK output
+      - name: Build APK
         run: |
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$APK" ]; then
-            echo "ERROR: APK not found at $APK"
+          if [ "$SIGNING_MODE" = "persistent" ]; then
+            ./gradlew assembleRelease --stacktrace
+            echo "APK_PATH=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
+          elif [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            ./gradlew assembleDebug --stacktrace
+            echo "APK_PATH=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+          else
+            echo "::error::Refusing to fall back to debug signing outside pull requests."
             exit 1
           fi
-          ls -lh "$APK"
-          SHA=$(sha256sum "$APK" | awk '{print $1}')
+
+      - name: Verify APK integrity, package ID, and signing certificate
+        env:
+          EXPECTED_CERT: ${{ secrets.FENRIR_MANAGER_EXPECTED_CERT_SHA256 }}
+        run: |
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: APK not found at $APK_PATH"
+            exit 1
+          fi
+          ls -lh "$APK_PATH"
+          SHA=$(sha256sum "$APK_PATH" | awk '{print $1}')
           echo "APK_SHA256=$SHA" >> "$GITHUB_ENV"
-          echo "SHA-256: $SHA"
+
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)
+          if [ -n "$AAPT2" ]; then
+            PKG_LINE=$("$AAPT2" dump badging "$APK_PATH" | awk 'NR==1 {print}')
+            echo "$PKG_LINE"
+            if ! echo "$PKG_LINE" | grep -q "name='com.fenrir.manager'"; then
+              echo "::error::Unexpected package ID in built Manager APK!"
+              exit 1
+            fi
+          fi
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in ANDROID_HOME."
+            exit 1
+          fi
+          CERT_SHA=$("$APKSIGNER" verify --print-certs "$APK_PATH" | grep -m1 "certificate SHA-256 digest:" | awk '{print $NF}' | tr '[:upper:]' '[:lower:]')
+          if [ -z "$CERT_SHA" ]; then
+            echo "::error::Could not extract signing certificate SHA-256 from Manager APK."
+            exit 1
+          fi
+          if [ "$SIGNING_MODE" = "persistent" ] && [ -n "$EXPECTED_CERT" ]; then
+            NORM_EXPECTED=$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+            if [ "$CERT_SHA" != "$NORM_EXPECTED" ]; then
+              echo "::error::Built Manager APK cert ($CERT_SHA) does NOT match FENRIR_MANAGER_EXPECTED_CERT_SHA256 ($NORM_EXPECTED)!"
+              exit 1
+            fi
+            echo "Manager signing certificate matched FENRIR_MANAGER_EXPECTED_CERT_SHA256."
+          fi
+          echo "SIGNING_CERT_SHA256=$CERT_SHA" >> "$GITHUB_ENV"
+          echo "APK SHA-256: $SHA"
+          echo "Signing Cert SHA-256: $CERT_SHA"
+
+      - name: Cleanup temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/fenrir-manager-release.jks"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fenrir-manager-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: fenrir-manager-${{ env.FENRIR_MANAGER_VERSION_NAME }}
+          path: ${{ env.APK_PATH }}
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish APK and ZIP to GitHub Release v1.0.0
+      - name: Publish versioned release APK and ZIP
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/rewrite'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          APK_NAME="FENRIR-Manager-v1.0.0.apk"
-          ZIP_NAME="FENRIR-Manager-v1.0.0.zip"
-          TAG="v1.0.0"
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
+          APK_NAME="FENRIR-Manager-v${FENRIR_MANAGER_VERSION_NAME}.apk"
+          ZIP_NAME="FENRIR-Manager-v${FENRIR_MANAGER_VERSION_NAME}.zip"
+          TAG="v${FENRIR_MANAGER_VERSION_NAME}"
+          cp "$APK_PATH" "$APK_NAME"
           zip -j "$ZIP_NAME" "$APK_NAME"
           SIZE_BYTES=$(stat -c '%s' "$APK_NAME")
           ZIP_SIZE_BYTES=$(stat -c '%s' "$ZIP_NAME")
           cat <<EOF > release_notes.md
-          Direct installable APK and ZIP package built from branch \`rewrite\`, commit \`${GITHUB_SHA}\`, run #${GITHUB_RUN_ID}.
+          Permanently signed production release **${TAG}** (\`versionCode: ${FENRIR_MANAGER_VERSION_CODE}\`) built from branch \`rewrite\`, commit \`${GITHUB_SHA}\`, run #${GITHUB_RUN_ID}.
 
           - **Package ID**: \`com.fenrir.manager\`
-          - **Version**: \`1.0.0\` (\`versionCode: 2\`)
+          - **Version**: \`${FENRIR_MANAGER_VERSION_NAME}\` (\`versionCode: ${FENRIR_MANAGER_VERSION_CODE}\`)
           - **APK Size**: \`${SIZE_BYTES} bytes\`
           - **ZIP Size**: \`${ZIP_SIZE_BYTES} bytes\`
-          - **SHA-256**: \`${APK_SHA256}\`
-          - **Build Type**: Debug-signed APK (minSdk 23, targetSdk 35)
+          - **APK SHA-256**: \`${APK_SHA256}\`
+          - **Signing Cert SHA-256**: \`${SIGNING_CERT_SHA256}\`
+          - **Signing Mode**: \`${SIGNING_MODE}\`
+          - **Migration Note**: Legacy \`v1.0.0\` was debug-signed. Back up any local catalogue/theme JSON once, uninstall legacy debug Manager once, and install this permanently signed \`${TAG}\` release. All future Manager releases reuse this exact signing identity for seamless in-place updates.
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -89,7 +177,7 @@ jobs:
           else
             gh release create "$TAG" "$APK_NAME" "$ZIP_NAME" \
               --target "$GITHUB_SHA" \
-              --title "FENRIR Manager v1.0.0" \
+              --title "FENRIR Manager ${TAG}" \
               --notes-file release_notes.md \
               --latest
           fi

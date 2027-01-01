@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: fenrir-release-proxy
+    runtime: docker
+    plan: free
+    rootDir: backend/release-proxy
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: GITHUB_REPO
+        value: Omega1301/Fenrir-Algiz
+      - key: GITHUB_READ_TOKEN
+        sync: false
+      - key: PROXY_API_KEY
+        sync: false
+      - key: CACHE_TTL_MS
+        value: "60000"
+      - key: PORT
+        value: "8080"
