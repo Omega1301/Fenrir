@@ -47,6 +47,7 @@ class PackageInstallReceiver : BroadcastReceiver() {
         val apkPath = intent.getStringExtra(EXTRA_APK_PATH).orEmpty()
         val certSha = intent.getStringExtra(EXTRA_CERT_SHA).orEmpty()
 
+        val confirmNotifId = (pkgName + "_confirm").hashCode()
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirmIntent: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -68,11 +69,21 @@ class PackageInstallReceiver : BroadcastReceiver() {
                 )
                 if (confirmIntent != null) {
                     confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    // Post tappable notification fallback in case Android 14/15 blocks background activity start.
+                    NotificationHelper.postNotification(
+                        context = context,
+                        channelId = NotificationHelper.CHANNEL_UPDATES,
+                        notificationId = confirmNotifId,
+                        title = "Update Verified — Tap to Confirm",
+                        body = "Confirm in Android's installer to update $pkgName in-place (data preserved).",
+                        targetIntent = confirmIntent
+                    )
                     runCatching { context.startActivity(confirmIntent) }
                 }
             }
 
             PackageInstaller.STATUS_SUCCESS -> {
+                NotificationHelper.cancelNotification(context, confirmNotifId)
                 PackageInstallBus.update(
                     InstallTaskState(
                         appId = appId,
@@ -93,6 +104,7 @@ class PackageInstallReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                NotificationHelper.cancelNotification(context, confirmNotifId)
                 PackageInstallBus.update(
                     InstallTaskState(
                         appId = appId,
@@ -108,6 +120,7 @@ class PackageInstallReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_FAILURE_CONFLICT -> {
+                NotificationHelper.cancelNotification(context, confirmNotifId)
                 PackageInstallBus.update(
                     InstallTaskState(
                         appId = appId,
@@ -123,6 +136,7 @@ class PackageInstallReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> {
+                NotificationHelper.cancelNotification(context, confirmNotifId)
                 PackageInstallBus.update(
                     InstallTaskState(
                         appId = appId,
@@ -138,6 +152,7 @@ class PackageInstallReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_FAILURE_STORAGE -> {
+                NotificationHelper.cancelNotification(context, confirmNotifId)
                 PackageInstallBus.update(
                     InstallTaskState(
                         appId = appId,
@@ -153,6 +168,7 @@ class PackageInstallReceiver : BroadcastReceiver() {
             }
 
             else -> {
+                NotificationHelper.cancelNotification(context, confirmNotifId)
                 PackageInstallBus.update(
                     InstallTaskState(
                         appId = appId,

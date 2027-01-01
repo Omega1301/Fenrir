@@ -66,12 +66,13 @@ object NotificationHelper {
         channelId: String,
         notificationId: Int,
         title: String,
-        body: String
+        body: String,
+        targetIntent: Intent? = null
     ) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
 
-        val openIntent = Intent(context, MainActivity::class.java).apply {
+        val openIntent = targetIntent ?: Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -88,11 +89,17 @@ object NotificationHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notificationId, notification)
+        }
+    }
+
+    fun cancelNotification(context: Context, notificationId: Int) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(notificationId)
         }
     }
 }

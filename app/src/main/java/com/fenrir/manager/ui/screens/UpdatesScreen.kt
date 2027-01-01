@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.fenrir.manager.data.apk.ApkVerifier
 import com.fenrir.manager.data.apk.ChecksumUtils
 import com.fenrir.manager.data.model.BackendMode
 import com.fenrir.manager.data.model.DownloadPhase
@@ -448,6 +449,12 @@ private fun FenrirAlgizHeroCard(
                     FenrirRemoteClient.DEFAULT_FENRIR_PACKAGE,
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textMuted,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(
+                    "Pinned cert: ${ApkVerifier.PINNED_FENRIR_ALGIZ_CERT_SHA256.take(16)}…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.accent.copy(alpha = 0.85f),
                     fontFamily = FontFamily.Monospace
                 )
                 Spacer(Modifier.height(6.dp))

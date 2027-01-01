@@ -136,6 +136,59 @@ class AutoUpdateTest {
     }
 
     @Test
+    fun verifyMetadata_blocksMissingSha256WhenRequired() {
+        val result = ApkVerifier.verifyMetadata(
+            baseInput().copy(expectedSha256 = "", requireSha256 = true)
+        )
+        assertTrue(result is VerificationResult.Rejected)
+        assertEquals("MISSING_SHA256", (result as VerificationResult.Rejected).code)
+    }
+
+    @Test
+    fun verifyMetadata_blocksPinnedCertMismatch() {
+        val result = ApkVerifier.verifyMetadata(
+            baseInput().copy(
+                apkCertSha256 = certB,
+                expectedCertSha256 = "",
+                installedVersionCode = null,
+                installedCertSha256 = "",
+                pinnedCertSha256 = ApkVerifier.PINNED_FENRIR_ALGIZ_CERT_SHA256
+            )
+        )
+        assertTrue(result is VerificationResult.Rejected)
+        assertEquals("PINNED_CERT_MISMATCH", (result as VerificationResult.Rejected).code)
+    }
+
+    @Test
+    fun verifyMetadata_blocksUntrustedCatalogueCertWhenPinned() {
+        val result = ApkVerifier.verifyMetadata(
+            baseInput().copy(
+                apkCertSha256 = ApkVerifier.PINNED_FENRIR_ALGIZ_CERT_SHA256,
+                expectedCertSha256 = certB,
+                pinnedCertSha256 = ApkVerifier.PINNED_FENRIR_ALGIZ_CERT_SHA256
+            )
+        )
+        assertTrue(result is VerificationResult.Rejected)
+        assertEquals("UNTRUSTED_METADATA_CERT", (result as VerificationResult.Rejected).code)
+    }
+
+    @Test
+    fun verifyMetadata_allowsReleaseMatchingPinnedProductionCert() {
+        val pinned = ApkVerifier.PINNED_FENRIR_ALGIZ_CERT_SHA256
+        val result = ApkVerifier.verifyMetadata(
+            baseInput().copy(
+                apkCertSha256 = pinned,
+                expectedCertSha256 = pinned,
+                installedCertSha256 = pinned,
+                requireSha256 = true,
+                pinnedCertSha256 = pinned
+            )
+        )
+        assertTrue(result is VerificationResult.Valid)
+        assertEquals(pinned, (result as VerificationResult.Valid).signingCertSha256)
+    }
+
+    @Test
     fun parseContentRangeTotal_handlesValidAndInvalidHeaders() {
         assertEquals(2048L, ApkDownloader.parseContentRangeTotal("bytes 512-2047/2048"))
         assertEquals(-1L, ApkDownloader.parseContentRangeTotal("bytes 0-10/*"))
