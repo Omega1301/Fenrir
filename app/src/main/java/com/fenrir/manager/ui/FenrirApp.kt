@@ -42,7 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -50,8 +49,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.fenrir.manager.facebook.FacebookScreen
-import com.fenrir.manager.facebook.FacebookSettingsStore
 import com.fenrir.manager.ui.components.NordicBackgroundLayer
 import com.fenrir.manager.ui.screens.AdminScreen
 import com.fenrir.manager.ui.screens.AppDetailScreen
@@ -136,9 +133,6 @@ fun FenrirApp(
                         startDestination = NavTab.HOME.route
                     ) {
                         composable(NavTab.HOME.route) {
-                            val context = LocalContext.current
-                            val fbSettings = remember(context) { FacebookSettingsStore(context) }
-                            val shieldEnabled = fbSettings.isAdShieldEnabled()
                             HomeScreen(
                                 uiState = uiState,
                                 onOpenApp = { id -> navController.navigate("detail/$id") },
@@ -168,9 +162,7 @@ fun FenrirApp(
                                         launchSingleTop = true
                                     }
                                 },
-                                onSync = { viewModel.syncWithBackend() },
-                                onOpenFacebook = { navController.navigate("facebook") },
-                                facebookAdShieldEnabled = shieldEnabled
+                                onSync = { viewModel.syncWithBackend() }
                             )
                         }
 
@@ -246,13 +238,6 @@ fun FenrirApp(
                                 onClearAll = viewModel::clearNotifications,
                                 onMarkRead = viewModel::markNotificationRead,
                                 onRequestPermission = onRequestNotificationPermission
-                            )
-                        }
-
-                        composable("facebook") {
-                            FacebookScreen(
-                                onExitModule = { navController.popBackStack() },
-                                onShowMessage = viewModel::emitMessage
                             )
                         }
 
