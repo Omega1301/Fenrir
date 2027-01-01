@@ -90,6 +90,32 @@ class SecureVaultStore(context: Context) {
 
     fun hasApiToken(): Boolean = !prefs.getString(KEY_API_TOKEN_ENC, null).isNullOrBlank()
 
+    fun setRememberAdminSession(remember: Boolean) {
+        prefs.edit().putBoolean(KEY_REMEMBER_SESSION, remember).apply()
+        if (!remember) clearAdminSession()
+    }
+
+    fun isRememberAdminSession(): Boolean = prefs.getBoolean(KEY_REMEMBER_SESSION, true)
+
+    fun saveAdminSessionActive() {
+        if (!isRememberAdminSession()) return
+        val payload = "ACTIVE|${System.currentTimeMillis()}"
+        runCatching { encryptWithKeystore(payload) }.getOrNull()?.let { enc ->
+            prefs.edit().putString(KEY_SESSION_ENC, enc).apply()
+        }
+    }
+
+    fun isAdminSessionRestorable(): Boolean {
+        if (!isRememberAdminSession() || !isAdminPasscodeSet()) return false
+        val enc = prefs.getString(KEY_SESSION_ENC, null) ?: return false
+        val plain = runCatching { decryptWithKeystore(enc) }.getOrNull() ?: return false
+        return plain.startsWith("ACTIVE|")
+    }
+
+    fun clearAdminSession() {
+        prefs.edit().remove(KEY_SESSION_ENC).apply()
+    }
+
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
@@ -145,6 +171,8 @@ class SecureVaultStore(context: Context) {
         private const val KEY_FAILED_ATTEMPTS = "admin_failed_attempts"
         private const val KEY_LOCKOUT_UNTIL_MS = "admin_lockout_until"
         private const val KEY_API_TOKEN_ENC = "api_token_enc"
+        private const val KEY_SESSION_ENC = "admin_session_enc"
+        private const val KEY_REMEMBER_SESSION = "admin_remember_session"
         private const val ITERATIONS = 100_000
         private const val MAX_ATTEMPTS = 5
         private const val LOCKOUT_DURATION_MS = 30_000L

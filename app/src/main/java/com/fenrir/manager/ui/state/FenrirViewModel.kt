@@ -7,10 +7,13 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fenrir.manager.FenrirApplication
+import com.fenrir.manager.data.apk.ApkVerifier
 import com.fenrir.manager.data.apk.ChecksumUtils
 import com.fenrir.manager.data.apk.InspectedApk
 import com.fenrir.manager.data.apk.InstallLaunchResult
 import com.fenrir.manager.data.apk.InstalledAppTracker
+import com.fenrir.manager.data.apk.PackageInstallBus
+import com.fenrir.manager.data.apk.VerificationResult
 import com.fenrir.manager.data.model.AppCategory
 import com.fenrir.manager.data.model.AppRelease
 import com.fenrir.manager.data.model.AppSource
@@ -19,7 +22,9 @@ import com.fenrir.manager.data.model.BackendMode
 import com.fenrir.manager.data.model.CatalogueDocument
 import com.fenrir.manager.data.model.DownloadPhase
 import com.fenrir.manager.data.model.DownloadTaskState
+import com.fenrir.manager.data.model.InstallPhase
 import com.fenrir.manager.data.model.InstallState
+import com.fenrir.manager.data.model.InstallTaskState
 import com.fenrir.manager.data.model.InstalledAppInfo
 import com.fenrir.manager.data.model.LauncherIconStyle
 import com.fenrir.manager.data.model.NotificationItem
@@ -32,6 +37,7 @@ import com.fenrir.manager.data.model.VaultAnnouncement
 import com.fenrir.manager.data.model.VaultApp
 import com.fenrir.manager.data.notifications.NotificationHelper
 import com.fenrir.manager.data.notifications.VaultSyncWorker
+import com.fenrir.manager.data.remote.FenrirRemoteClient
 import com.fenrir.manager.data.remote.RemoteFetchResult
 import com.fenrir.manager.data.security.SecureVaultStore
 import com.fenrir.manager.data.storage.VaultRepository
@@ -53,6 +59,7 @@ data class FenrirUiState(
     val catalogue: CatalogueDocument = CatalogueDocument(),
     val installedApps: Map<String, InstalledAppInfo> = emptyMap(),
     val downloads: Map<String, DownloadTaskState> = emptyMap(),
+    val installStates: Map<String, InstallTaskState> = emptyMap(),
     val notifications: List<NotificationItem> = emptyList(),
     val themeSettings: ThemeSettings = ThemeSettings(),
     val notificationSettings: NotificationSettings = NotificationSettings(),
@@ -75,6 +82,9 @@ data class FenrirUiState(
 ) {
     val publishedApps: List<VaultApp>
         get() = catalogue.apps.filter { it.published }
+
+    val fenrirAlgizApp: VaultApp?
+        get() = catalogue.apps.firstOrNull { it.packageName == FenrirRemoteClient.DEFAULT_FENRIR_PACKAGE }
 
     val unreadNotificationsCount: Int
         get() = notifications.count { !it.read }
@@ -114,6 +124,35 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         loadInitialState()
+        observeInstallEvents()
+    }
+
+    private val lastNotifiedInstallPhase = mutableMapOf<String, Pair<InstallPhase, String>>()
+
+    private fun observeInstallEvents() {
+        viewModelScope.launch {
+            PackageInstallBus.installStates.collect { map ->
+                _uiState.update { it.copy(installStates = map) }
+                map.forEach { (appId, task) ->
+                    val marker = task.phase to task.statusMessage
+                    if (lastNotifiedInstallPhase[appId] != marker) {
+                        lastNotifiedInstallPhase[appId] = marker
+                        when (task.phase) {
+                            InstallPhase.SUCCEEDED -> {
+                                refreshDeviceState()
+                                emitMessage(task.statusMessage.ifBlank { "Updated successfully. All user data preserved." })
+                            }
+                            InstallPhase.FAILED, InstallPhase.CANCELLED -> {
+                                if (task.statusMessage.isNotBlank()) {
+                                    emitMessage(task.statusMessage)
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun loadInitialState() {
@@ -122,14 +161,16 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
             val notifications = withContext(Dispatchers.IO) { repo.loadNotifications() }
             val theme = withContext(Dispatchers.IO) { repo.loadThemeSettings() }
             val notifSettings = withContext(Dispatchers.IO) { repo.loadNotificationSettings() }
-            val backend = withContext(Dispatchers.IO) { repo.loadBackendConfig() }
+            val loadedBackend = withContext(Dispatchers.IO) { repo.loadBackendConfig() }
             val hasToken = secureStore.hasApiToken()
-            val updatedBackend = backend.copy(hasAuthToken = hasToken)
+            val updatedBackend = loadedBackend.copy(hasAuthToken = hasToken)
+            val trackedPackages = (catalogue.apps.map { it.packageName } + FenrirRemoteClient.DEFAULT_FENRIR_PACKAGE).distinct()
             val installed = withContext(Dispatchers.IO) {
-                tracker.getInstalledMap(catalogue.apps.map { it.packageName })
+                tracker.getInstalledMap(trackedPackages)
             }
             val cachedCount = withContext(Dispatchers.IO) { repo.getCachedApkCount() }
             val cachedBytes = withContext(Dispatchers.IO) { repo.getCachedApksTotalBytes() }
+            val restoredSession = secureStore.isAdminSessionRestorable()
 
             val initialSyncStatus = when {
                 updatedBackend.mode == BackendMode.LOCAL_ONLY -> SyncStatus.LOCAL_ONLY
@@ -148,6 +189,7 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
                     backendConfig = updatedBackend,
                     syncStatus = initialSyncStatus,
                     isAdminPasscodeSet = secureStore.isAdminPasscodeSet(),
+                    isAdminUnlocked = restoredSession,
                     adminLockoutSeconds = secureStore.getLockoutRemainingSeconds(),
                     canInstallPackages = installer.canRequestPackageInstalls(),
                     hasNotificationPermission = NotificationHelper.hasNotificationPermission(app),
@@ -155,12 +197,19 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
                     cachedApkBytes = cachedBytes
                 )
             }
+
+            // Automatically check for updates on Manager open (throttled to 15 min to save battery).
+            val now = System.currentTimeMillis()
+            val stale = (now - updatedBackend.lastSyncEpochMs) > AUTO_CHECK_THROTTLE_MS
+            if (updatedBackend.mode != BackendMode.LOCAL_ONLY && stale) {
+                syncWithBackend()
+            }
         }
     }
 
     fun refreshDeviceState() {
         viewModelScope.launch {
-            val pkgs = _uiState.value.catalogue.apps.map { it.packageName }
+            val pkgs = (_uiState.value.catalogue.apps.map { it.packageName } + FenrirRemoteClient.DEFAULT_FENRIR_PACKAGE).distinct()
             val installed = withContext(Dispatchers.IO) { tracker.getInstalledMap(pkgs) }
             val cachedCount = withContext(Dispatchers.IO) { repo.getCachedApkCount() }
             val cachedBytes = withContext(Dispatchers.IO) { repo.getCachedApksTotalBytes() }
@@ -218,11 +267,11 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---- Download & Install ----
 
-    fun startDownload(vaultApp: VaultApp) {
+    fun startDownload(vaultApp: VaultApp, autoInstall: Boolean = false) {
         val existingJob = downloadJobs[vaultApp.id]
         if (existingJob?.isActive == true) return
 
-        // If local APK already exists on disk, mark ready immediately
+        // If local APK already exists on disk, verify and proceed immediately
         val localPath = vaultApp.latestRelease.localApkPath
         if (localPath.isNotBlank() && File(localPath).exists()) {
             viewModelScope.launch {
@@ -274,8 +323,18 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
                         "v${vaultApp.latestRelease.versionName} downloaded and verified."
                     )
                 }
-                emitMessage("${vaultApp.name} ready to install.")
                 updateLocalApkPath(vaultApp.id, result.localFilePath, result.verifiedSha256)
+                if (autoInstall) {
+                    val updatedApp = vaultApp.copy(
+                        latestRelease = vaultApp.latestRelease.copy(
+                            localApkPath = result.localFilePath,
+                            sha256 = vaultApp.latestRelease.sha256.ifBlank { result.verifiedSha256 }
+                        )
+                    )
+                    installApp(updatedApp)
+                } else {
+                    emitMessage("${vaultApp.name} ready to install.")
+                }
             } else if (result.phase == DownloadPhase.FAILED && result.errorMessage.isNotBlank()) {
                 emitMessage(result.errorMessage)
             }
@@ -333,7 +392,7 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
         return if (guessed.exists()) guessed.absolutePath else ""
     }
 
-    fun installApp(vaultApp: VaultApp) {
+    fun installApp(vaultApp: VaultApp, allowSameVersionReinstall: Boolean = false) {
         val path = getAvailableApkPath(vaultApp)
         if (path.isBlank()) {
             startDownload(vaultApp)
@@ -344,17 +403,98 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
             emitMessage("Installation blocked: SHA-256 integrity mismatch.")
             return
         }
-        when (val result = installer.launchInstall(File(path))) {
-            InstallLaunchResult.Launched -> {
-                emitMessage("Opening Android package installer...")
+
+        viewModelScope.launch {
+            PackageInstallBus.update(
+                InstallTaskState(
+                    appId = vaultApp.id,
+                    packageName = vaultApp.packageName,
+                    versionCode = vaultApp.latestRelease.versionCode,
+                    phase = InstallPhase.VERIFYING,
+                    statusMessage = "Verifying package ID, SHA-256, version & signing certificate...",
+                    apkFilePath = path
+                )
+            )
+            val verification = withContext(Dispatchers.IO) {
+                ApkVerifier.verifyApkFile(
+                    context = app,
+                    apkFile = File(path),
+                    expectedPackageName = vaultApp.packageName,
+                    expectedRelease = vaultApp.latestRelease,
+                    allowSameVersionReinstall = allowSameVersionReinstall
+                )
             }
-            InstallLaunchResult.NeedsUnknownSourcesPermission -> {
-                _uiState.update { it.copy(pendingPermissionPrompt = true, canInstallPackages = false) }
-                emitMessage("Allow 'Install unknown apps' permission for FENRIR Manager.")
+            when (verification) {
+                is VerificationResult.Rejected -> {
+                    PackageInstallBus.update(
+                        InstallTaskState(
+                            appId = vaultApp.id,
+                            packageName = vaultApp.packageName,
+                            versionCode = vaultApp.latestRelease.versionCode,
+                            phase = InstallPhase.FAILED,
+                            statusMessage = verification.userMessage,
+                            errorDetail = verification.detail.ifBlank { verification.code },
+                            apkFilePath = path,
+                            isRetryable = verification.code == "SHA256_MISMATCH" || verification.code == "CORRUPT_ARCHIVE"
+                        )
+                    )
+                    emitMessage(verification.userMessage)
+                }
+                is VerificationResult.Valid -> {
+                    when (
+                        val result = installer.installWithSession(
+                            apkFile = File(path),
+                            appId = vaultApp.id,
+                            packageName = vaultApp.packageName,
+                            versionCode = verification.versionCode,
+                            verifiedCertSha256 = verification.signingCertSha256
+                        )
+                    ) {
+                        InstallLaunchResult.Launched -> {
+                            emitMessage(
+                                if (verification.isUpgrade) {
+                                    "Update verified. Confirm in Android's installer to upgrade in-place (data preserved)."
+                                } else {
+                                    "APK verified. Confirm in Android's installer to install."
+                                }
+                            )
+                        }
+                        InstallLaunchResult.NeedsUnknownSourcesPermission -> {
+                            _uiState.update { it.copy(pendingPermissionPrompt = true, canInstallPackages = false) }
+                            PackageInstallBus.update(
+                                InstallTaskState(
+                                    appId = vaultApp.id,
+                                    packageName = vaultApp.packageName,
+                                    versionCode = verification.versionCode,
+                                    phase = InstallPhase.FAILED,
+                                    statusMessage = "Allow 'Install unknown apps' permission for FENRIR Manager to continue.",
+                                    apkFilePath = path,
+                                    verifiedCertSha256 = verification.signingCertSha256,
+                                    isRetryable = true
+                                )
+                            )
+                            emitMessage("Allow 'Install unknown apps' permission for FENRIR Manager.")
+                        }
+                        is InstallLaunchResult.Error -> {
+                            emitMessage(result.message)
+                        }
+                    }
+                }
             }
-            is InstallLaunchResult.Error -> {
-                emitMessage(result.message)
-            }
+        }
+    }
+
+    fun connectFenrirAlgizFeed() {
+        val next = _uiState.value.backendConfig.copy(
+            mode = BackendMode.GITHUB_RELEASES,
+            githubRepo = FenrirRemoteClient.DEFAULT_FENRIR_REPO,
+            lastSyncError = ""
+        )
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repo.saveBackendConfig(next) }
+            VaultSyncWorker.schedule(app, _uiState.value.notificationSettings.backgroundCheckHours)
+            _uiState.update { it.copy(backendConfig = next) }
+            syncWithBackend()
         }
     }
 
@@ -444,7 +584,8 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
                     val installed = withContext(Dispatchers.IO) {
                         repo.saveCatalogue(merged.document)
                         repo.saveBackendConfig(okConfig)
-                        tracker.getInstalledMap(merged.document.apps.map { it.packageName })
+                        val pkgs = (merged.document.apps.map { it.packageName } + FenrirRemoteClient.DEFAULT_FENRIR_PACKAGE).distinct()
+                        tracker.getInstalledMap(pkgs)
                     }
 
                     val notifItems = _uiState.value.notifications.toMutableList()
@@ -662,6 +803,7 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
             passcode != confirm -> _uiState.update { it.copy(adminAuthError = "Passcodes do not match.") }
             else -> {
                 secureStore.setAdminPasscode(passcode)
+                secureStore.saveAdminSessionActive()
                 _uiState.update {
                     it.copy(
                         isAdminPasscodeSet = true,
@@ -678,6 +820,7 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
     fun unlockAdmin(passcode: String) {
         when (val result = secureStore.verifyAdminPasscode(passcode)) {
             SecureVaultStore.VerifyResult.Success -> {
+                secureStore.saveAdminSessionActive()
                 _uiState.update {
                     it.copy(isAdminUnlocked = true, adminAuthError = "", adminLockoutSeconds = 0)
                 }
@@ -702,6 +845,7 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun lockAdmin() {
+        secureStore.clearAdminSession()
         _uiState.update { it.copy(isAdminUnlocked = false, adminAuthError = "") }
     }
 
@@ -947,5 +1091,9 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
                 emitMessage("Invalid catalogue JSON: ${it.message}")
             }
         }
+    }
+
+    companion object {
+        private const val AUTO_CHECK_THROTTLE_MS = 15 * 60 * 1000L
     }
 }

@@ -183,8 +183,18 @@ fun FenrirApp(
                                 uiState = uiState,
                                 onOpenApp = { id -> navController.navigate("detail/$id") },
                                 onUpdateApp = { app ->
-                                    viewModel.startDownload(app)
-                                    navController.navigate("detail/${app.id}")
+                                    viewModel.startDownload(app, autoInstall = true)
+                                },
+                                onCancelDownload = { appId -> viewModel.cancelDownload(appId) },
+                                onRetryInstall = { app -> viewModel.installApp(app) },
+                                onOpenInstalled = { pkg -> viewModel.openInstalledApp(pkg) },
+                                onOpenInstallPermission = { viewModel.openInstallPermissionSettings() },
+                                onConnectFenrirAlgizFeed = { viewModel.connectFenrirAlgizFeed() },
+                                onOpenAdmin = {
+                                    navController.navigate(NavTab.ADMIN.route) {
+                                        popUpTo(NavTab.HOME.route) { saveState = true }
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onSync = { viewModel.syncWithBackend() },
                                 onClearCache = { viewModel.clearAllCachedApks() }

@@ -18,6 +18,14 @@ import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
+/**
+ * Resumable, integrity-verified APK downloader supporting:
+ * - HTTP Range resume (`Range: bytes=<offset>-`) across network interruptions / retries
+ * - Private GitHub Release asset downloads via `apiAssetUrl` + `Accept: application/octet-stream`
+ * - Strict SHA-256 verification before promoting `.part` to the final `.apk`
+ * - Safe cleanup: `.part` is kept on transient network failures for resume, and deleted only on
+ *   explicit cancel, corruption, or SHA-256 mismatch.
+ */
 class ApkDownloader(
     private val apksDir: File,
     private val client: OkHttpClient = defaultClient()
@@ -35,7 +43,9 @@ class ApkDownloader(
         onProgress: (DownloadTaskState) -> Unit
     ): DownloadTaskState = withContext(Dispatchers.IO) {
         val release = app.latestRelease
-        val url = release.apkUrl.trim()
+        val useGitHubApiAsset = authToken.isNotBlank() && release.apiAssetUrl.isNotBlank()
+        val url = (if (useGitHubApiAsset) release.apiAssetUrl else release.apkUrl).trim()
+
         if (url.isBlank()) {
             return@withContext DownloadTaskState(
                 appId = app.id,
@@ -64,20 +74,29 @@ class ApkDownloader(
         val targetFile = File(apksDir, "${safePkg}-${release.versionCode}.apk")
         val tempFile = File(apksDir, "${safePkg}-${release.versionCode}.apk.part")
 
+        val existingBytes = if (tempFile.exists() && tempFile.length() > 0L) tempFile.length() else 0L
         var state = DownloadTaskState(
             appId = app.id,
             packageName = app.packageName,
             versionCode = release.versionCode,
             phase = DownloadPhase.DOWNLOADING,
-            totalBytes = release.sizeBytes
+            bytesDownloaded = existingBytes,
+            totalBytes = release.sizeBytes,
+            resumedFromBytes = existingBytes
         )
         onProgress(state)
 
         val requestBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", "FENRIR-Manager/1.0")
-        if (authToken.isNotBlank() && scheme == "https") {
+        if (useGitHubApiAsset) {
+            requestBuilder.header("Accept", "application/octet-stream")
+        }
+        if (authToken.isNotBlank() && (scheme == "https" || isLocalHost)) {
             requestBuilder.header("Authorization", "Bearer $authToken")
+        }
+        if (existingBytes > 0L) {
+            requestBuilder.header("Range", "bytes=$existingBytes-")
         }
 
         val call = client.newCall(requestBuilder.build())
@@ -85,13 +104,16 @@ class ApkDownloader(
 
         try {
             call.execute().use { response ->
-                if (!response.isSuccessful) {
-                    val friendly = when (response.code) {
-                        401 -> "Unauthorized (401). Check your remote API token in Admin settings."
-                        403 -> "Access denied (403). Verify server permissions for this APK."
-                        404 -> "APK file not found on server (404)."
-                        in 500..599 -> "Server error (${response.code}). Please try again later."
-                        else -> "Download failed with HTTP ${response.code}."
+                val code = response.code
+                // If server says 416, the existing .part may already be complete — proceed to verify!
+                val alreadyComplete = code == 416 && existingBytes > 0L
+                if (!response.isSuccessful && !alreadyComplete) {
+                    val friendly = when (code) {
+                        401 -> "Unauthorized (401). Check your GitHub/API token in Admin settings."
+                        403 -> "Access denied (403). Verify repository permissions or token scope."
+                        404 -> "APK asset not found (404). If the repo is private, add a GitHub read token in Admin settings."
+                        in 500..599 -> "Server error ($code). Tap Retry to resume."
+                        else -> "Download failed with HTTP $code. Tap Retry to resume."
                     }
                     return@withContext state.copy(
                         phase = DownloadPhase.FAILED,
@@ -99,45 +121,69 @@ class ApkDownloader(
                     ).also(onProgress)
                 }
 
-                val body = response.body ?: return@withContext state.copy(
-                    phase = DownloadPhase.FAILED,
-                    errorMessage = "Empty response from download server."
-                ).also(onProgress)
-
-                val total = body.contentLength().takeIf { it > 0L } ?: release.sizeBytes
                 var downloaded = 0L
-                var lastEmitTime = 0L
-                var windowBytes = 0L
-                var windowStart = System.currentTimeMillis()
-                var currentSpeed = 0L
+                var total = release.sizeBytes
 
-                body.byteStream().use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            windowBytes += read
+                if (alreadyComplete) {
+                    downloaded = existingBytes
+                    total = existingBytes
+                } else {
+                    val isPartial = code == 206 && existingBytes > 0L
+                    val body = response.body ?: return@withContext state.copy(
+                        phase = DownloadPhase.FAILED,
+                        errorMessage = "Empty response from download server."
+                    ).also(onProgress)
 
-                            val now = System.currentTimeMillis()
-                            val elapsed = now - windowStart
-                            if (elapsed >= 500L) {
-                                currentSpeed = (windowBytes * 1000L) / elapsed
-                                windowBytes = 0L
-                                windowStart = now
-                            }
-                            if (now - lastEmitTime >= 150L || (total > 0L && downloaded >= total)) {
-                                lastEmitTime = now
-                                state = state.copy(
-                                    phase = DownloadPhase.DOWNLOADING,
-                                    bytesDownloaded = downloaded,
-                                    totalBytes = total,
-                                    speedBytesPerSec = currentSpeed
-                                )
-                                onProgress(state)
+                    val startOffset = if (isPartial) existingBytes else 0L
+                    val contentRangeTotal = parseContentRangeTotal(response.header("Content-Range"))
+                    total = when {
+                        contentRangeTotal > 0L -> contentRangeTotal
+                        body.contentLength() > 0L -> startOffset + body.contentLength()
+                        else -> release.sizeBytes
+                    }
+                    downloaded = startOffset
+
+                    state = state.copy(
+                        phase = DownloadPhase.DOWNLOADING,
+                        bytesDownloaded = downloaded,
+                        totalBytes = total,
+                        resumedFromBytes = startOffset
+                    )
+                    onProgress(state)
+
+                    var lastEmitTime = 0L
+                    var windowBytes = 0L
+                    var windowStart = System.currentTimeMillis()
+                    var currentSpeed = 0L
+
+                    body.byteStream().use { input ->
+                        FileOutputStream(tempFile, isPartial).use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                windowBytes += read
+
+                                val now = System.currentTimeMillis()
+                                val elapsed = now - windowStart
+                                if (elapsed >= 500L) {
+                                    currentSpeed = (windowBytes * 1000L) / elapsed
+                                    windowBytes = 0L
+                                    windowStart = now
+                                }
+                                if (now - lastEmitTime >= 150L || (total > 0L && downloaded >= total)) {
+                                    lastEmitTime = now
+                                    state = state.copy(
+                                        phase = DownloadPhase.DOWNLOADING,
+                                        bytesDownloaded = downloaded,
+                                        totalBytes = total,
+                                        speedBytesPerSec = currentSpeed
+                                    )
+                                    onProgress(state)
+                                }
                             }
                         }
                     }
@@ -173,7 +219,7 @@ class ApkDownloader(
                         phase = DownloadPhase.FAILED,
                         verifiedSha256 = actualSha,
                         checksumMatched = false,
-                        errorMessage = "SHA-256 integrity check failed! File may be corrupted or tampered with."
+                        errorMessage = "SHA-256 integrity check failed! Partial file discarded — tap Retry for a clean download."
                     ).also(onProgress)
                 }
 
@@ -199,19 +245,22 @@ class ApkDownloader(
                 errorMessage = "Download cancelled."
             ).also(onProgress)
         } catch (e: IOException) {
-            tempFile.delete()
-            val message = if (call.isCanceled()) {
+            // Keep .part file so Retry resumes from where it stopped!
+            val canceled = call.isCanceled()
+            if (canceled) tempFile.delete()
+            val message = if (canceled) {
                 "Download cancelled."
             } else {
-                "Network error: ${e.message ?: "Connection interrupted"}"
+                val savedBytes = if (tempFile.exists()) tempFile.length() else 0L
+                "Connection interrupted at ${ChecksumUtils.formatFileSize(savedBytes)}. Tap Retry to resume."
             }
             return@withContext state.copy(
-                phase = if (call.isCanceled()) DownloadPhase.CANCELLED else DownloadPhase.FAILED,
+                phase = if (canceled) DownloadPhase.CANCELLED else DownloadPhase.FAILED,
+                bytesDownloaded = if (tempFile.exists()) tempFile.length() else state.bytesDownloaded,
                 speedBytesPerSec = 0L,
                 errorMessage = message
             ).also(onProgress)
         } catch (t: Throwable) {
-            tempFile.delete()
             return@withContext state.copy(
                 phase = DownloadPhase.FAILED,
                 speedBytesPerSec = 0L,
@@ -223,6 +272,13 @@ class ApkDownloader(
     }
 
     companion object {
+        internal fun parseContentRangeTotal(header: String?): Long {
+            if (header.isNullOrBlank()) return -1L
+            val slashIdx = header.lastIndexOf('/')
+            if (slashIdx < 0 || slashIdx + 1 >= header.length) return -1L
+            return header.substring(slashIdx + 1).trim().toLongOrNull() ?: -1L
+        }
+
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)

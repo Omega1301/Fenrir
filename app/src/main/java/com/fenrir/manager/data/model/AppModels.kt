@@ -7,8 +7,10 @@ data class AppRelease(
     val versionName: String,
     val versionCode: Long,
     val apkUrl: String = "",
+    val apiAssetUrl: String = "",
     val localApkPath: String = "",
     val sha256: String = "",
+    val signingCertSha256: String = "",
     val sizeBytes: Long = 0L,
     val minAndroidSdk: Int = 23,
     val changelog: String = "",
@@ -96,7 +98,8 @@ data class InstalledAppInfo(
     val packageName: String,
     val versionName: String,
     val versionCode: Long,
-    val lastUpdateTimeMs: Long = 0L
+    val lastUpdateTimeMs: Long = 0L,
+    val signingCertSha256: String = ""
 )
 
 enum class InstallState {
@@ -115,6 +118,16 @@ enum class DownloadPhase {
     CANCELLED
 }
 
+enum class InstallPhase {
+    IDLE,
+    VERIFYING,
+    INSTALLING,
+    WAITING_USER_CONFIRMATION,
+    SUCCEEDED,
+    FAILED,
+    CANCELLED
+}
+
 data class DownloadTaskState(
     val appId: String,
     val packageName: String,
@@ -126,11 +139,25 @@ data class DownloadTaskState(
     val localFilePath: String = "",
     val verifiedSha256: String = "",
     val checksumMatched: Boolean? = null,
+    val resumedFromBytes: Long = 0L,
     val errorMessage: String = ""
 ) {
     val progressFraction: Float
         get() = if (totalBytes > 0L) (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
 }
+
+data class InstallTaskState(
+    val appId: String = "",
+    val packageName: String,
+    val versionCode: Long = 0L,
+    val phase: InstallPhase = InstallPhase.IDLE,
+    val statusMessage: String = "",
+    val errorDetail: String = "",
+    val apkFilePath: String = "",
+    val verifiedCertSha256: String = "",
+    val isRetryable: Boolean = false,
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)
 
 @Serializable
 enum class BackendMode {

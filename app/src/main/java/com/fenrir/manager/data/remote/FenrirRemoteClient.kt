@@ -63,7 +63,7 @@ class FenrirRemoteClient(
             .header("Accept", "application/json")
             .header("User-Agent", "FENRIR-Manager/1.0")
             .apply {
-                if (authToken.isNotBlank() && scheme == "https") {
+                if (authToken.isNotBlank() && (scheme == "https" || isLocal)) {
                     header("Authorization", "Bearer $authToken")
                 }
             }
@@ -94,10 +94,28 @@ class FenrirRemoteClient(
         }
     }
 
+    private fun fetchGitHubAssetText(apiAssetUrl: String, authToken: String): String? {
+        val req = Request.Builder()
+            .url(apiAssetUrl)
+            .header("Accept", "application/octet-stream")
+            .header("User-Agent", "FENRIR-Manager/1.0")
+            .apply {
+                if (authToken.isNotBlank()) {
+                    header("Authorization", "Bearer $authToken")
+                }
+            }
+            .build()
+        return runCatching {
+            client.newCall(req).execute().use { res ->
+                if (res.isSuccessful) res.body?.string() else null
+            }
+        }.getOrNull()
+    }
+
     private fun fetchGitHubReleases(repoSlug: String, authToken: String): RemoteFetchResult {
         val clean = repoSlug.trim().removePrefix("https://github.com/").trimEnd('/')
         if (!clean.matches(Regex("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$"))) {
-            return RemoteFetchResult.Failure("Enter repository as owner/repo (e.g. Omega1301/my-apps).")
+            return RemoteFetchResult.Failure("Enter repository as owner/repo (e.g. Omega1301/Fenrir-Algiz).")
         }
         val url = "https://api.github.com/repos/$clean/releases?per_page=30"
         val req = Request.Builder()
@@ -115,8 +133,8 @@ class FenrirRemoteClient(
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) {
                     val msg = when (res.code) {
-                        401, 403 -> "GitHub API access denied (${res.code}). Add a read token if private or rate-limited."
-                        404 -> "GitHub repository '$clean' not found (404)."
+                        401, 403 -> "GitHub API access denied (${res.code}). Add a read token in Admin settings."
+                        404 -> "GitHub repository '$clean' not found (404). If private, add a GitHub token in Admin → Backend."
                         else -> "GitHub API returned HTTP ${res.code}."
                     }
                     return@use RemoteFetchResult.Failure(msg)
@@ -135,11 +153,63 @@ class FenrirRemoteClient(
                     val bodyText = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val assets = obj["assets"]?.jsonArray ?: continue
 
+                    // Index APK assets by filename and browser URL so we can attach GitHub API asset URLs
+                    // (required for downloading private release APKs cleanly with Bearer token).
+                    val apkApiUrlByName = mutableMapOf<String, String>()
+                    val apkApiUrlByBrowserUrl = mutableMapOf<String, String>()
+                    var catalogueAssetApiUrl = ""
+
+                    for (assetEl in assets) {
+                        val asset = assetEl.jsonObject
+                        val name = asset["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val apiUrl = asset["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val dlUrl = asset["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (name.equals("catalogue.json", ignoreCase = true) && apiUrl.isNotBlank()) {
+                            catalogueAssetApiUrl = apiUrl
+                        } else if (name.endsWith(".apk", ignoreCase = true)) {
+                            if (apiUrl.isNotBlank()) {
+                                apkApiUrlByName[name] = apiUrl
+                                if (dlUrl.isNotBlank()) apkApiUrlByBrowserUrl[dlUrl] = apiUrl
+                            }
+                        }
+                    }
+
+                    // Prefer release's embedded catalogue.json when present (real packageName + cert SHA-256!).
+                    if (catalogueAssetApiUrl.isNotBlank()) {
+                        val catText = fetchGitHubAssetText(catalogueAssetApiUrl, authToken)
+                        if (!catText.isNullOrBlank()) {
+                            val parsed = runCatching { json.decodeFromString<CatalogueDocument>(catText) }.getOrNull()
+                            if (parsed != null && parsed.apps.isNotEmpty()) {
+                                for (catApp in parsed.apps) {
+                                    val rel = catApp.latestRelease
+                                    val fileName = rel.apkUrl.substringAfterLast('/')
+                                    val matchedApiUrl = apkApiUrlByBrowserUrl[rel.apkUrl]
+                                        ?: apkApiUrlByName[fileName]
+                                        ?: apkApiUrlByName.values.firstOrNull().orEmpty()
+                                    apps.add(
+                                        catApp.copy(
+                                            latestRelease = rel.copy(
+                                                apiAssetUrl = matchedApiUrl.ifBlank { rel.apiAssetUrl },
+                                                changelog = rel.changelog.ifBlank { bodyText }
+                                            ),
+                                            featured = index == 0 || catApp.featured,
+                                            published = true,
+                                            sourceType = AppSource.REMOTE
+                                        )
+                                    )
+                                }
+                                continue
+                            }
+                        }
+                    }
+
+                    // Fallback: infer metadata from APK release asset directly.
                     for (assetEl in assets) {
                         val asset = assetEl.jsonObject
                         val assetName = asset["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
                         if (!assetName.endsWith(".apk", ignoreCase = true)) continue
                         val dlUrl = asset["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val apiUrl = asset["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
                         val size = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L
                         val digest = asset["digest"]?.jsonPrimitive?.contentOrNull.orEmpty()
                             .removePrefix("sha256:")
@@ -159,13 +229,14 @@ class FenrirRemoteClient(
                                 packageName = inferredPkg,
                                 name = releaseTitle,
                                 developer = clean.substringBefore('/'),
-                                category = "Tools",
+                                category = "Media",
                                 shortDescription = "GitHub Release $tagName ($assetName)",
                                 description = bodyText.ifBlank { "APK asset published in GitHub repository $clean." },
                                 latestRelease = AppRelease(
                                     versionName = tagName.removePrefix("v"),
                                     versionCode = vCode,
                                     apkUrl = dlUrl,
+                                    apiAssetUrl = apiUrl,
                                     sha256 = digest,
                                     sizeBytes = size,
                                     changelog = bodyText,
@@ -179,13 +250,18 @@ class FenrirRemoteClient(
                     }
                 }
 
+                // Keep only the highest versionCode release per packageName.
+                val latestByPackage = apps
+                    .groupBy { it.packageName }
+                    .mapNotNull { (_, group) -> group.maxByOrNull { it.latestRelease.versionCode } }
+
                 RemoteFetchResult.Success(
                     document = CatalogueDocument(
                         vaultName = clean,
                         categories = defaultCategories(),
-                        apps = apps.distinctBy { it.packageName }
+                        apps = latestByPackage
                     ),
-                    summary = "Found ${apps.size} APK release asset(s) in $clean."
+                    summary = "Synced ${latestByPackage.size} app(s) from $clean."
                 )
             }
         }.getOrElse { t ->
@@ -194,6 +270,9 @@ class FenrirRemoteClient(
     }
 
     companion object {
+        const val DEFAULT_FENRIR_REPO = "Omega1301/Fenrir-Algiz"
+        const val DEFAULT_FENRIR_PACKAGE = "com.fenriralgiz.app"
+
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)

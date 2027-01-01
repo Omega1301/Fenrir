@@ -25,11 +25,13 @@ class InstalledAppTracker(private val context: Context) {
                 @Suppress("DEPRECATION")
                 info.versionCode.toLong()
             }
+            val certSha = ApkVerifier.extractInstalledCertSha256(context, packageName)
             InstalledAppInfo(
                 packageName = packageName,
                 versionName = info.versionName ?: code.toString(),
                 versionCode = code,
-                lastUpdateTimeMs = info.lastUpdateTime
+                lastUpdateTimeMs = info.lastUpdateTime,
+                signingCertSha256 = certSha
             )
         } catch (_: PackageManager.NameNotFoundException) {
             null

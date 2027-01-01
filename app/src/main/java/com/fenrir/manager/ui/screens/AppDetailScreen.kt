@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.fenrir.manager.data.apk.ChecksumUtils
 import com.fenrir.manager.data.model.DownloadPhase
+import com.fenrir.manager.data.model.InstallPhase
 import com.fenrir.manager.data.model.InstallState
 import com.fenrir.manager.data.model.VaultApp
 import com.fenrir.manager.ui.components.AppIconView
@@ -227,6 +228,46 @@ fun AppDetailScreen(
                     }
 
                     else -> {
+                        val installTask = uiState.installStates[app.id] ?: uiState.installStates[app.packageName]
+                        if (installTask != null && installTask.phase != InstallPhase.IDLE) {
+                            val tint = when (installTask.phase) {
+                                InstallPhase.SUCCEEDED -> palette.success
+                                InstallPhase.FAILED, InstallPhase.CANCELLED -> palette.danger
+                                InstallPhase.WAITING_USER_CONFIRMATION -> palette.warning
+                                else -> palette.accent
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(tint.copy(alpha = 0.12f))
+                                    .border(1.dp, tint.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    installTask.statusMessage.ifBlank { installTask.phase.name },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tint
+                                )
+                                if (installTask.verifiedCertSha256.isNotBlank()) {
+                                    Text(
+                                        "Cert: ${installTask.verifiedCertSha256.take(16)}…",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = palette.textMuted
+                                    )
+                                }
+                                if (installTask.phase == InstallPhase.FAILED) {
+                                    Text(
+                                        "Existing app and user data remain safe.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textMuted
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+
                         if (dl?.phase == DownloadPhase.FAILED && dl.errorMessage.isNotBlank()) {
                             Row(
                                 modifier = Modifier
