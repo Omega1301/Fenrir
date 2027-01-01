@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
@@ -66,7 +67,9 @@ fun HomeScreen(
     onOpenNotifications: () -> Unit,
     onOpenUpdates: () -> Unit,
     onOpenAdmin: () -> Unit,
-    onSync: () -> Unit
+    onSync: () -> Unit,
+    onOpenFacebook: () -> Unit = {},
+    facebookAdShieldEnabled: Boolean = true
 ) {
     val palette = FenrirThemeDefaults.palette
     val published = uiState.publishedApps
@@ -215,6 +218,55 @@ fun HomeScreen(
                         label = "UPDATES",
                         highlight = updates.isNotEmpty(),
                         onClick = onOpenUpdates
+                    )
+                }
+            }
+        }
+
+        // Isolated Facebook WebView Module Card
+        item {
+            NordicCard(
+                onClick = onOpenFacebook,
+                borderColor = palette.accent.copy(alpha = 0.30f),
+                containerColor = palette.card.copy(alpha = 0.96f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.accentDim)
+                            .border(1.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Public,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (palette.showRunes) "ᛉ Facebook Web" else "Facebook Web",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = "Feed • Reels • Videos • Messenger • Market",
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    StatusPill(
+                        text = if (facebookAdShieldEnabled) "SHIELD ON" else "SHIELD OFF",
+                        color = if (facebookAdShieldEnabled) palette.success else palette.textMuted
                     )
                 }
             }

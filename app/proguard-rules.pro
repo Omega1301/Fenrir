@@ -19,3 +19,10 @@
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn javax.annotation.**
+
+# Facebook WebView module JS bridge
+-keepclassmembers class com.fenrir.manager.facebook.FenrirShieldBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.fenrir.manager.facebook.FenrirShieldBridge { *; }
+
