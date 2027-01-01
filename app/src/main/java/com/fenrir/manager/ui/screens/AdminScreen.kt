@@ -834,9 +834,21 @@ private fun BackendConfigCard(
             BackendMode.LOCAL_ONLY -> Unit
             BackendMode.CATALOGUE_JSON -> {
                 AdminField(catalogueUrl, { catalogueUrl = it }, "https://.../catalogue.json URL")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Recommended for private repos: point to backend/release-proxy/catalogue.json so no GitHub token ever lives in the APK.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.accent
+                )
             }
             BackendMode.GITHUB_RELEASES -> {
-                AdminField(githubRepo, { githubRepo = it }, "owner/repo (e.g. Omega1301/my-apps)")
+                AdminField(githubRepo, { githubRepo = it }, "owner/repo (e.g. Omega1301/Fenrir-Algiz)")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Note: Private GitHub repos return HTTP 404 without authentication. Use the release proxy backend (recommended) or enter a read-only Contents: Read token below (stored encrypted in Android Keystore).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textMuted
+                )
             }
             BackendMode.CUSTOM_API -> {
                 AdminField(apiBaseUrl, { apiBaseUrl = it }, "API Base URL (HTTPS)")

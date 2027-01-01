@@ -24,18 +24,39 @@ import java.util.concurrent.TimeUnit
 
 sealed class RemoteFetchResult {
     data class Success(val document: CatalogueDocument, val summary: String) : RemoteFetchResult()
-    data class Failure(val message: String) : RemoteFetchResult()
+    data class Failure(
+        val message: String,
+        val errorKind: RemoteErrorKind = RemoteErrorKind.UNKNOWN,
+        val httpCode: Int = 0
+    ) : RemoteFetchResult()
+}
+
+enum class RemoteErrorKind {
+    AUTH_REQUIRED,
+    AUTH_INVALID,
+    PERMISSION_DENIED,
+    RATE_LIMITED,
+    NOT_FOUND,
+    NO_RELEASES,
+    NETWORK_ERROR,
+    SERVER_ERROR,
+    INVALID_CONFIG,
+    UNKNOWN
 }
 
 class FenrirRemoteClient(
     private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true },
-    private val client: OkHttpClient = defaultClient()
+    private val client: OkHttpClient = defaultClient(),
+    private val githubApiBase: String = "https://api.github.com"
 ) {
 
     suspend fun fetchCatalogue(config: BackendConfig, authToken: String): RemoteFetchResult =
         withContext(Dispatchers.IO) {
             when (config.mode) {
-                BackendMode.LOCAL_ONLY -> RemoteFetchResult.Failure("Remote backend is not configured. Using Local Vault.")
+                BackendMode.LOCAL_ONLY -> RemoteFetchResult.Failure(
+                    message = "Remote backend is not configured. Using Local Vault.",
+                    errorKind = RemoteErrorKind.INVALID_CONFIG
+                )
                 BackendMode.CATALOGUE_JSON -> fetchJsonFeed(config.catalogueUrl, config.requireHttps, authToken)
                 BackendMode.CUSTOM_API -> {
                     val endpoint = config.apiBaseUrl.trimEnd('/') + "/catalogue.json"
@@ -48,14 +69,19 @@ class FenrirRemoteClient(
 
     private fun fetchJsonFeed(url: String, requireHttps: Boolean, authToken: String): RemoteFetchResult {
         val cleanUrl = url.trim()
-        if (cleanUrl.isBlank()) return RemoteFetchResult.Failure("Catalogue JSON URL is empty.")
+        if (cleanUrl.isBlank()) {
+            return RemoteFetchResult.Failure("Catalogue JSON URL is empty.", RemoteErrorKind.INVALID_CONFIG)
+        }
         val uri = runCatching { URI(cleanUrl) }.getOrNull()
-            ?: return RemoteFetchResult.Failure("Invalid catalogue URL format.")
+            ?: return RemoteFetchResult.Failure("Invalid catalogue URL format.", RemoteErrorKind.INVALID_CONFIG)
         val scheme = uri.scheme?.lowercase()
         val host = uri.host?.lowercase()
         val isLocal = host == "localhost" || host == "127.0.0.1" || host == "10.0.2.2"
         if (requireHttps && scheme != "https" && !isLocal) {
-            return RemoteFetchResult.Failure("HTTPS is required for remote catalogue connections.")
+            return RemoteFetchResult.Failure(
+                "HTTPS is required for remote catalogue connections.",
+                RemoteErrorKind.INVALID_CONFIG
+            )
         }
 
         val req = Request.Builder()
@@ -72,15 +98,30 @@ class FenrirRemoteClient(
         return runCatching {
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) {
-                    val msg = when (res.code) {
-                        401, 403 -> "Authentication failed (HTTP ${res.code}). Check your token."
-                        404 -> "Catalogue file not found (HTTP 404)."
-                        else -> "Remote server returned HTTP ${res.code}."
+                    val (kind, msg) = when (res.code) {
+                        401 -> RemoteErrorKind.AUTH_INVALID to
+                            "Backend authentication failed (HTTP 401). Check your API token in Admin → Backend."
+                        403 -> RemoteErrorKind.PERMISSION_DENIED to
+                            "Backend permission denied (HTTP 403). Check access permissions or server credentials."
+                        404 -> RemoteErrorKind.NOT_FOUND to
+                            "Catalogue endpoint not found (HTTP 404). Verify the URL or backend release proxy configuration."
+                        429 -> RemoteErrorKind.RATE_LIMITED to
+                            "Rate limit reached (HTTP 429). Please retry in a moment."
+                        in 500..599 -> RemoteErrorKind.SERVER_ERROR to
+                            "Update backend server error (HTTP ${res.code}). Check backend logs and retry."
+                        else -> RemoteErrorKind.UNKNOWN to
+                            "Remote server returned HTTP ${res.code}."
                     }
-                    return@use RemoteFetchResult.Failure(msg)
+                    return@use RemoteFetchResult.Failure(msg, kind, res.code)
                 }
                 val body = res.body?.string().orEmpty()
-                if (body.isBlank()) return@use RemoteFetchResult.Failure("Remote catalogue response was empty.")
+                if (body.isBlank()) {
+                    return@use RemoteFetchResult.Failure(
+                        "Remote catalogue response was empty.",
+                        RemoteErrorKind.SERVER_ERROR,
+                        res.code
+                    )
+                }
                 val doc = json.decodeFromString<CatalogueDocument>(body)
                 RemoteFetchResult.Success(
                     document = doc.copy(
@@ -90,7 +131,10 @@ class FenrirRemoteClient(
                 )
             }
         }.getOrElse { t ->
-            RemoteFetchResult.Failure("Sync failed: ${t.message ?: "Network error"}")
+            RemoteFetchResult.Failure(
+                "Network error contacting update backend: ${t.message ?: "Unable to connect"}",
+                RemoteErrorKind.NETWORK_ERROR
+            )
         }
     }
 
@@ -112,12 +156,38 @@ class FenrirRemoteClient(
         }.getOrNull()
     }
 
+    private fun probeGitHubTokenStatus(authToken: String): TokenProbeResult {
+        if (authToken.isBlank()) return TokenProbeResult.MISSING
+        val req = Request.Builder()
+            .url("${githubApiBase.trimEnd('/')}/user")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "FENRIR-Manager/1.0")
+            .header("Authorization", "Bearer $authToken")
+            .build()
+        return runCatching {
+            client.newCall(req).execute().use { res ->
+                when {
+                    res.isSuccessful -> TokenProbeResult.VALID
+                    res.code == 401 -> TokenProbeResult.INVALID
+                    res.code == 403 -> TokenProbeResult.FORBIDDEN
+                    else -> TokenProbeResult.UNKNOWN
+                }
+            }
+        }.getOrDefault(TokenProbeResult.UNKNOWN)
+    }
+
+    private enum class TokenProbeResult { MISSING, VALID, INVALID, FORBIDDEN, UNKNOWN }
+
     private fun fetchGitHubReleases(repoSlug: String, authToken: String): RemoteFetchResult {
         val clean = repoSlug.trim().removePrefix("https://github.com/").trimEnd('/')
         if (!clean.matches(Regex("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$"))) {
-            return RemoteFetchResult.Failure("Enter repository as owner/repo (e.g. Omega1301/Fenrir-Algiz).")
+            return RemoteFetchResult.Failure(
+                "Enter repository as owner/repo (e.g. Omega1301/Fenrir-Algiz).",
+                RemoteErrorKind.INVALID_CONFIG
+            )
         }
-        val url = "https://api.github.com/repos/$clean/releases?per_page=30"
+        val base = githubApiBase.trimEnd('/')
+        val url = "$base/repos/$clean/releases?per_page=30"
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/vnd.github+json")
@@ -132,16 +202,55 @@ class FenrirRemoteClient(
         return runCatching {
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) {
-                    val msg = when (res.code) {
-                        401, 403 -> "GitHub API access denied (${res.code}). Add a read token in Admin settings."
-                        404 -> "GitHub repository '$clean' not found (404). If private, add a GitHub token in Admin → Backend."
-                        else -> "GitHub API returned HTTP ${res.code}."
+                    val remaining = res.header("X-RateLimit-Remaining")?.toIntOrNull()
+                    if (res.code == 429 || (res.code == 403 && remaining == 0)) {
+                        return@use RemoteFetchResult.Failure(
+                            "GitHub API rate limit reached (HTTP ${res.code}). Retry later or switch to the release proxy backend.",
+                            RemoteErrorKind.RATE_LIMITED,
+                            res.code
+                        )
                     }
-                    return@use RemoteFetchResult.Failure(msg)
+                    val (kind, msg) = when (res.code) {
+                        401 -> RemoteErrorKind.AUTH_INVALID to
+                            "GitHub authentication failed (401): token is invalid or expired. Update it in Admin → Backend or use the release proxy backend."
+                        403 -> RemoteErrorKind.PERMISSION_DENIED to
+                            "GitHub permission denied (403) for '$clean'. Ensure your credential has Contents: Read access."
+                        404 -> {
+                            when (probeGitHubTokenStatus(authToken)) {
+                                TokenProbeResult.MISSING -> RemoteErrorKind.AUTH_REQUIRED to
+                                    "Cannot access private repository '$clean' (GitHub hides private repos behind HTTP 404 when unauthenticated). Connect your secure release proxy URL (recommended — no PAT in app) or add a read-only GitHub token in Admin → Backend."
+                                TokenProbeResult.INVALID -> RemoteErrorKind.AUTH_INVALID to
+                                    "GitHub token is invalid or expired (probe returned 401), so private repo '$clean' appeared as 404. Update the token or switch to the release proxy backend."
+                                TokenProbeResult.VALID -> RemoteErrorKind.PERMISSION_DENIED to
+                                    "Authenticated, but '$clean' was not accessible (HTTP 404). Either the repo does not exist or the token lacks Contents: Read permission on this repository."
+                                TokenProbeResult.FORBIDDEN -> RemoteErrorKind.PERMISSION_DENIED to
+                                    "GitHub token was forbidden from verifying access to '$clean' (HTTP 403/404). Check token scope."
+                                TokenProbeResult.UNKNOWN -> RemoteErrorKind.NOT_FOUND to
+                                    "Repository '$clean' returned HTTP 404. Verify the repo name and access permissions."
+                            }
+                        }
+                        in 500..599 -> RemoteErrorKind.SERVER_ERROR to
+                            "GitHub server error (HTTP ${res.code}). Please retry shortly."
+                        else -> RemoteErrorKind.UNKNOWN to
+                            "GitHub API returned HTTP ${res.code}."
+                    }
+                    return@use RemoteFetchResult.Failure(msg, kind, res.code)
                 }
                 val raw = res.body?.string().orEmpty()
                 val releases = json.parseToJsonElement(raw) as? JsonArray
-                    ?: return@use RemoteFetchResult.Failure("Unexpected GitHub releases response.")
+                    ?: return@use RemoteFetchResult.Failure(
+                        "Unexpected GitHub releases response format.",
+                        RemoteErrorKind.SERVER_ERROR,
+                        res.code
+                    )
+
+                if (releases.isEmpty()) {
+                    return@use RemoteFetchResult.Failure(
+                        "Repository '$clean' is accessible, but no published releases were found yet.",
+                        RemoteErrorKind.NO_RELEASES,
+                        res.code
+                    )
+                }
 
                 val apps = mutableListOf<VaultApp>()
                 for ((index, el) in releases.withIndex()) {
@@ -153,8 +262,6 @@ class FenrirRemoteClient(
                     val bodyText = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val assets = obj["assets"]?.jsonArray ?: continue
 
-                    // Index APK assets by filename and browser URL so we can attach GitHub API asset URLs
-                    // (required for downloading private release APKs cleanly with Bearer token).
                     val apkApiUrlByName = mutableMapOf<String, String>()
                     val apkApiUrlByBrowserUrl = mutableMapOf<String, String>()
                     var catalogueAssetApiUrl = ""
@@ -250,7 +357,14 @@ class FenrirRemoteClient(
                     }
                 }
 
-                // Keep only the highest versionCode release per packageName.
+                if (apps.isEmpty()) {
+                    return@use RemoteFetchResult.Failure(
+                        "Repository '$clean' has releases, but none contain a downloadable APK asset.",
+                        RemoteErrorKind.NO_RELEASES,
+                        res.code
+                    )
+                }
+
                 val latestByPackage = apps
                     .groupBy { it.packageName }
                     .mapNotNull { (_, group) -> group.maxByOrNull { it.latestRelease.versionCode } }
@@ -265,7 +379,10 @@ class FenrirRemoteClient(
                 )
             }
         }.getOrElse { t ->
-            RemoteFetchResult.Failure("GitHub sync failed: ${t.message ?: "Network error"}")
+            RemoteFetchResult.Failure(
+                "Network error contacting GitHub API: ${t.message ?: "Unable to connect"}. Check your internet and retry.",
+                RemoteErrorKind.NETWORK_ERROR
+            )
         }
     }
 

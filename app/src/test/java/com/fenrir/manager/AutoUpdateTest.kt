@@ -397,4 +397,111 @@ class AutoUpdateTest {
             assertTrue(File(res.localFilePath).readBytes().contentEquals(payload))
         }
     }
+
+    @Test
+    fun remoteClient_distinguishesPrivateRepo404WithoutToken() = runBlocking {
+        LoopbackHttpServer { _, out, _ ->
+            val head = "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+            out.write(head.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+        }.use { server ->
+            val client = com.fenrir.manager.data.remote.FenrirRemoteClient(
+                githubApiBase = "http://127.0.0.1:${server.port}"
+            )
+            val cfg = com.fenrir.manager.data.model.BackendConfig(
+                mode = com.fenrir.manager.data.model.BackendMode.GITHUB_RELEASES,
+                githubRepo = "Omega1301/Fenrir-Algiz"
+            )
+            val res = client.fetchCatalogue(cfg, authToken = "")
+            assertTrue(res is com.fenrir.manager.data.remote.RemoteFetchResult.Failure)
+            val fail = res as com.fenrir.manager.data.remote.RemoteFetchResult.Failure
+            assertEquals(com.fenrir.manager.data.remote.RemoteErrorKind.AUTH_REQUIRED, fail.errorKind)
+            assertTrue(fail.message.contains("private repository"))
+        }
+    }
+
+    @Test
+    fun remoteClient_distinguishesInvalidTokenOn404Probe() = runBlocking {
+        val reqCount = AtomicInteger(0)
+        LoopbackHttpServer { _, out, _ ->
+            val n = reqCount.incrementAndGet()
+            val status = if (n == 1) "404 Not Found" else "401 Unauthorized"
+            val head = "HTTP/1.1 $status\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+            out.write(head.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+        }.use { server ->
+            val client = com.fenrir.manager.data.remote.FenrirRemoteClient(
+                githubApiBase = "http://127.0.0.1:${server.port}"
+            )
+            val cfg = com.fenrir.manager.data.model.BackendConfig(
+                mode = com.fenrir.manager.data.model.BackendMode.GITHUB_RELEASES,
+                githubRepo = "Omega1301/Fenrir-Algiz"
+            )
+            val res = client.fetchCatalogue(cfg, authToken = "expired_token")
+            val fail = res as com.fenrir.manager.data.remote.RemoteFetchResult.Failure
+            assertEquals(com.fenrir.manager.data.remote.RemoteErrorKind.AUTH_INVALID, fail.errorKind)
+            assertTrue(fail.message.contains("invalid or expired"))
+        }
+    }
+
+    @Test
+    fun remoteClient_distinguishesMissingPermissionOn404WithValidToken() = runBlocking {
+        val reqCount = AtomicInteger(0)
+        LoopbackHttpServer { _, out, _ ->
+            val n = reqCount.incrementAndGet()
+            val status = if (n == 1) "404 Not Found" else "200 OK"
+            val head = "HTTP/1.1 $status\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+            out.write(head.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+        }.use { server ->
+            val client = com.fenrir.manager.data.remote.FenrirRemoteClient(
+                githubApiBase = "http://127.0.0.1:${server.port}"
+            )
+            val cfg = com.fenrir.manager.data.model.BackendConfig(
+                mode = com.fenrir.manager.data.model.BackendMode.GITHUB_RELEASES,
+                githubRepo = "Omega1301/Fenrir-Algiz"
+            )
+            val res = client.fetchCatalogue(cfg, authToken = "valid_but_unscoped")
+            val fail = res as com.fenrir.manager.data.remote.RemoteFetchResult.Failure
+            assertEquals(com.fenrir.manager.data.remote.RemoteErrorKind.PERMISSION_DENIED, fail.errorKind)
+            assertTrue(fail.message.contains("Contents: Read"))
+        }
+    }
+
+    @Test
+    fun remoteClient_distinguishesRateLimitAndEmptyReleases() = runBlocking {
+        LoopbackHttpServer { _, out, _ ->
+            val head = "HTTP/1.1 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+            out.write(head.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+        }.use { server ->
+            val client = com.fenrir.manager.data.remote.FenrirRemoteClient(
+                githubApiBase = "http://127.0.0.1:${server.port}"
+            )
+            val cfg = com.fenrir.manager.data.model.BackendConfig(
+                mode = com.fenrir.manager.data.model.BackendMode.GITHUB_RELEASES,
+                githubRepo = "Omega1301/Fenrir-Algiz"
+            )
+            val res = client.fetchCatalogue(cfg, authToken = "")
+            val fail = res as com.fenrir.manager.data.remote.RemoteFetchResult.Failure
+            assertEquals(com.fenrir.manager.data.remote.RemoteErrorKind.RATE_LIMITED, fail.errorKind)
+        }
+
+        LoopbackHttpServer { _, out, _ ->
+            val head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]"
+            out.write(head.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+        }.use { server ->
+            val client = com.fenrir.manager.data.remote.FenrirRemoteClient(
+                githubApiBase = "http://127.0.0.1:${server.port}"
+            )
+            val cfg = com.fenrir.manager.data.model.BackendConfig(
+                mode = com.fenrir.manager.data.model.BackendMode.GITHUB_RELEASES,
+                githubRepo = "Omega1301/Fenrir-Algiz"
+            )
+            val res = client.fetchCatalogue(cfg, authToken = "")
+            val fail = res as com.fenrir.manager.data.remote.RemoteFetchResult.Failure
+            assertEquals(com.fenrir.manager.data.remote.RemoteErrorKind.NO_RELEASES, fail.errorKind)
+        }
+    }
 }
