@@ -221,6 +221,45 @@ export function createReleaseProxyServer(options = {}) {
       });
     }
 
+    if (pathname === "/preview") {
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FENRIR Manager — Live Proxy Preview</title>
+<style>
+  :root{--bg:#070a0f;--card:#11161f;--border:#253042;--text:#eef2f7;--muted:#8b9bb0;--accent:#38bdf8;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,sans-serif;padding:24px;display:flex;justify-content:center}
+  .wrap{width:100%;max-width:440px}.card{background:var(--card);border:1px solid var(--border);border-radius:18px;padding:18px;margin-bottom:14px}
+  .pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em}
+  .ok{background:rgba(34,197,94,.16);color:var(--ok)}.warn{background:rgba(245,158,11,.16);color:var(--warn)}.bad{background:rgba(239,68,68,.16);color:var(--bad)}.acc{background:rgba(56,189,248,.16);color:var(--accent)}
+  .mono{font-family:ui-monospace,monospace;font-size:12px;word-break:break-all;color:var(--accent)}
+  button{background:var(--warn);color:#000;border:0;border-radius:12px;padding:10px 14px;font-weight:700;cursor:pointer;width:100%;margin-top:10px}
+</style></head><body><div class="wrap">
+  <h2 style="margin:0 0 4px">ᛉ FENRIR Manager — Live Release Proxy</h2>
+  <p style="margin:0 0 16px;color:var(--muted);font-size:13px">Accessible HTTPS status &amp; update preview for <b>${githubRepo}</b></p>
+  <div class="card"><div id="healthPill" class="pill acc">CHECKING /health…</div><p id="healthText" style="font-size:13px;color:var(--muted);margin:10px 0 0"></p></div>
+  <div class="card"><div id="catPill" class="pill acc">CHECKING /catalogue.json…</div><div id="catBody" style="font-size:13px;margin-top:10px;color:var(--muted)"></div><button onclick="loadAll()">Retry Check</button></div>
+  <div class="card"><div style="font-size:12px;color:var(--muted)">Configure in Manager → Admin → Backend (Remote Catalogue JSON) or set repo variable <span class="mono">FENRIR_RELEASE_PROXY_URL</span>:</div><div id="catUrl" class="mono" style="margin-top:8px"></div></div>
+</div><script>
+  const base = location.origin; document.getElementById('catUrl').textContent = base + '/catalogue.json';
+  async function loadAll(){
+    try{const h=await (await fetch('/health')).json();const hp=document.getElementById('healthPill');hp.className='pill '+(h.tokenConfigured?'ok':'warn');hp.textContent=h.tokenConfigured?'PROXY HEALTHY • TOKEN SET':'TOKEN MISSING ON SERVER';document.getElementById('healthText').textContent='Repo: '+h.repo+' • Auth required: '+h.authRequired;}
+    catch(e){const hp=document.getElementById('healthPill');hp.className='pill bad';hp.textContent='PROXY UNAVAILABLE';document.getElementById('healthText').textContent=String(e);}
+    try{const r=await fetch('/catalogue.json');const j=await r.json();const cp=document.getElementById('catPill');
+      if(!r.ok){cp.className='pill bad';cp.textContent='ERROR HTTP '+r.status;document.getElementById('catBody').textContent=j.message||j.error;return;}
+      const app=j.apps&&j.apps[0];if(!app){cp.className='pill warn';cp.textContent='EMPTY CATALOGUE';document.getElementById('catBody').textContent='No releases found.';return;}
+      cp.className='pill ok';cp.textContent='CATALOGUE READY';
+      document.getElementById('catBody').innerHTML='<b>'+app.name+'</b> v'+app.latestRelease.versionName+' (code '+app.latestRelease.versionCode+')<br><span class="mono">'+app.latestRelease.sha256+'</span>';
+    }catch(e){const cp=document.getElementById('catPill');cp.className='pill bad';cp.textContent='CATALOGUE ERROR';document.getElementById('catBody').textContent=String(e);}
+  }
+  loadAll();
+</script></body></html>`;
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(html);
+      return;
+    }
+
     if (!isAuthorized(req)) {
       return sendJson(res, 401, { error: "unauthorized", message: "Missing or invalid API bearer token." });
     }

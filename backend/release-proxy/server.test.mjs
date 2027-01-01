@@ -100,6 +100,14 @@ test("release proxy serves catalogue, rewrites APK URLs, streams Range 206, bloc
     assert.ok(!healthText.includes(fakeToken));
     assert.equal(JSON.parse(healthText).tokenConfigured, true);
 
+    // 1b. Accessible /preview HTML page never leaks token value
+    const prevRes = await fetch(`${proxyUrl}/preview`);
+    const prevText = await prevRes.text();
+    assert.equal(prevRes.status, 200);
+    assert.ok(prevRes.headers.get("content-type")?.includes("text/html"));
+    assert.ok(!prevText.includes(fakeToken));
+    assert.ok(prevText.includes("FENRIR Manager"));
+
     // 2. Catalogue URL rewriting preserves checksums and cert fingerprint
     const catRes = await fetch(`${proxyUrl}/catalogue.json`);
     const catText = await catRes.text();

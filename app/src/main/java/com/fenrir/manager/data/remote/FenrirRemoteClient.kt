@@ -38,6 +38,8 @@ enum class RemoteErrorKind {
     RATE_LIMITED,
     NOT_FOUND,
     NO_RELEASES,
+    EMPTY_CATALOGUE,
+    PROXY_UNAVAILABLE,
     NETWORK_ERROR,
     SERVER_ERROR,
     INVALID_CONFIG,
@@ -98,17 +100,31 @@ class FenrirRemoteClient(
         return runCatching {
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) {
-                    val (kind, msg) = when (res.code) {
-                        401 -> RemoteErrorKind.AUTH_INVALID to
-                            "Backend authentication failed (HTTP 401). Check your API token in Admin → Backend."
-                        403 -> RemoteErrorKind.PERMISSION_DENIED to
-                            "Backend permission denied (HTTP 403). Check access permissions or server credentials."
-                        404 -> RemoteErrorKind.NOT_FOUND to
-                            "Catalogue endpoint not found (HTTP 404). Verify the URL or backend release proxy configuration."
-                        429 -> RemoteErrorKind.RATE_LIMITED to
+                    val errBody = runCatching { res.body?.string().orEmpty() }.getOrDefault("")
+                    val errCode = runCatching {
+                        if (errBody.isNotBlank()) {
+                            (json.parseToJsonElement(errBody) as? JsonObject)?.get("error")?.jsonPrimitive?.contentOrNull.orEmpty()
+                        } else ""
+                    }.getOrDefault("")
+                    val (kind, msg) = when {
+                        errCode == "upstream_auth_invalid" -> RemoteErrorKind.AUTH_INVALID to
+                            "Release proxy authentication failed: server-side GITHUB_READ_TOKEN is invalid or expired."
+                        errCode == "upstream_permission_denied" -> RemoteErrorKind.PERMISSION_DENIED to
+                            "Release proxy permission denied: server-side GITHUB_READ_TOKEN lacks Contents: Read access."
+                        errCode == "no_releases" || errCode == "no_catalogue_assets" -> RemoteErrorKind.EMPTY_CATALOGUE to
+                            "Release proxy is online, but no published releases were found in the catalogue yet."
+                        res.code == 401 -> RemoteErrorKind.AUTH_INVALID to
+                            "Authentication failed (HTTP 401). Check your API token or server-side GitHub credential."
+                        res.code == 403 -> RemoteErrorKind.PERMISSION_DENIED to
+                            "Permission denied (HTTP 403). Check proxy access permissions or token scope."
+                        res.code == 404 -> RemoteErrorKind.NOT_FOUND to
+                            "Release proxy endpoint not found (HTTP 404). Verify the catalogue URL points to /catalogue.json."
+                        res.code == 429 -> RemoteErrorKind.RATE_LIMITED to
                             "Rate limit reached (HTTP 429). Please retry in a moment."
-                        in 500..599 -> RemoteErrorKind.SERVER_ERROR to
-                            "Update backend server error (HTTP ${res.code}). Check backend logs and retry."
+                        res.code in setOf(502, 503, 504) -> RemoteErrorKind.PROXY_UNAVAILABLE to
+                            "Release proxy is temporarily unavailable (HTTP ${res.code}). Render free tier may be waking up — wait ~30s and tap Retry Check."
+                        res.code in 500..599 -> RemoteErrorKind.SERVER_ERROR to
+                            "Update backend server error (HTTP ${res.code}). Check backend logs and tap Retry Check."
                         else -> RemoteErrorKind.UNKNOWN to
                             "Remote server returned HTTP ${res.code}."
                     }
@@ -117,12 +133,19 @@ class FenrirRemoteClient(
                 val body = res.body?.string().orEmpty()
                 if (body.isBlank()) {
                     return@use RemoteFetchResult.Failure(
-                        "Remote catalogue response was empty.",
-                        RemoteErrorKind.SERVER_ERROR,
+                        "Release proxy returned an empty response.",
+                        RemoteErrorKind.EMPTY_CATALOGUE,
                         res.code
                     )
                 }
                 val doc = json.decodeFromString<CatalogueDocument>(body)
+                if (doc.apps.isEmpty()) {
+                    return@use RemoteFetchResult.Failure(
+                        "Connected to update server, but the catalogue has no published apps yet.",
+                        RemoteErrorKind.EMPTY_CATALOGUE,
+                        res.code
+                    )
+                }
                 RemoteFetchResult.Success(
                     document = doc.copy(
                         apps = doc.apps.map { it.copy(sourceType = AppSource.REMOTE) }
@@ -131,9 +154,17 @@ class FenrirRemoteClient(
                 )
             }
         }.getOrElse { t ->
+            val msg = t.message ?: "Unable to connect"
+            val isTimeoutOrRefused = msg.contains("timeout", ignoreCase = true) ||
+                msg.contains("refused", ignoreCase = true) ||
+                msg.contains("reset", ignoreCase = true)
             RemoteFetchResult.Failure(
-                "Network error contacting update backend: ${t.message ?: "Unable to connect"}",
-                RemoteErrorKind.NETWORK_ERROR
+                if (isTimeoutOrRefused) {
+                    "Release proxy unavailable ($msg). Free-tier servers can take ~30s to wake up — tap Retry Check."
+                } else {
+                    "Network error contacting update backend: $msg"
+                },
+                if (isTimeoutOrRefused) RemoteErrorKind.PROXY_UNAVAILABLE else RemoteErrorKind.NETWORK_ERROR
             )
         }
     }

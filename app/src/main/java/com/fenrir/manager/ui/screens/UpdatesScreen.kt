@@ -173,18 +173,34 @@ fun UpdatesScreen(
             }
         }
 
-        // Sync Error Banner
+        // Sync Error Banner (distinct messaging for proxy unavailable, auth failure, empty catalogue)
         if (uiState.syncStatus == SyncStatus.ERROR && uiState.backendConfig.lastSyncError.isNotBlank()) {
             item {
+                val (errTitle, errColor) = when (uiState.syncErrorKind) {
+                    com.fenrir.manager.data.remote.RemoteErrorKind.PROXY_UNAVAILABLE ->
+                        "Release Proxy Unavailable" to palette.warning
+                    com.fenrir.manager.data.remote.RemoteErrorKind.EMPTY_CATALOGUE,
+                    com.fenrir.manager.data.remote.RemoteErrorKind.NO_RELEASES ->
+                        "Catalogue Is Empty" to palette.accent
+                    com.fenrir.manager.data.remote.RemoteErrorKind.AUTH_REQUIRED,
+                    com.fenrir.manager.data.remote.RemoteErrorKind.AUTH_INVALID,
+                    com.fenrir.manager.data.remote.RemoteErrorKind.PERMISSION_DENIED ->
+                        "Authentication Required" to palette.danger
+                    com.fenrir.manager.data.remote.RemoteErrorKind.RATE_LIMITED ->
+                        "Rate Limit Reached" to palette.warning
+                    com.fenrir.manager.data.remote.RemoteErrorKind.NETWORK_ERROR ->
+                        "Network Error" to palette.warning
+                    else -> "Update Check Failed" to palette.danger
+                }
                 NordicCard(
-                    borderColor = palette.danger.copy(alpha = 0.45f),
-                    containerColor = palette.danger.copy(alpha = 0.1f)
+                    borderColor = errColor.copy(alpha = 0.5f),
+                    containerColor = errColor.copy(alpha = 0.1f)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = palette.danger, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = errColor, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Update Check Failed", style = MaterialTheme.typography.titleMedium, color = palette.danger)
+                            Text(errTitle, style = MaterialTheme.typography.titleMedium, color = errColor)
                             Text(uiState.backendConfig.lastSyncError, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -193,8 +209,8 @@ fun UpdatesScreen(
                         SecondaryRunicButton(
                             text = "Retry Check",
                             onClick = onSync,
-                            borderColor = palette.danger.copy(alpha = 0.6f),
-                            contentColor = palette.danger,
+                            borderColor = errColor.copy(alpha = 0.65f),
+                            contentColor = errColor,
                             modifier = Modifier.weight(1f)
                         )
                         SecondaryRunicButton(

@@ -504,4 +504,56 @@ class AutoUpdateTest {
             assertEquals(com.fenrir.manager.data.remote.RemoteErrorKind.NO_RELEASES, fail.errorKind)
         }
     }
+
+    @Test
+    fun remoteClient_classifiesProxyUnavailableAuthFailureAndEmptyCatalogue() = runBlocking {
+        // 503 Service Unavailable -> PROXY_UNAVAILABLE
+        LoopbackHttpServer { _, out, _ ->
+            val head = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+            out.write(head.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+        }.use { server ->
+            val client = com.fenrir.manager.data.remote.FenrirRemoteClient()
+            val cfg = com.fenrir.manager.data.model.BackendConfig(
+                mode = com.fenrir.manager.data.model.BackendMode.CATALOGUE_JSON,
+                catalogueUrl = "http://127.0.0.1:${server.port}/catalogue.json"
+            )
+            val fail = client.fetchCatalogue(cfg, "") as com.fenrir.manager.data.remote.RemoteFetchResult.Failure
+            assertEquals(com.fenrir.manager.data.remote.RemoteErrorKind.PROXY_UNAVAILABLE, fail.errorKind)
+            assertTrue(fail.message.contains("temporarily unavailable"))
+        }
+
+        // 502 upstream_auth_invalid -> AUTH_INVALID
+        LoopbackHttpServer { _, out, _ ->
+            val body = """{"error":"upstream_auth_invalid","message":"bad"}"""
+            val head = "HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+            out.write(head.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+        }.use { server ->
+            val client = com.fenrir.manager.data.remote.FenrirRemoteClient()
+            val cfg = com.fenrir.manager.data.model.BackendConfig(
+                mode = com.fenrir.manager.data.model.BackendMode.CATALOGUE_JSON,
+                catalogueUrl = "http://127.0.0.1:${server.port}/catalogue.json"
+            )
+            val fail = client.fetchCatalogue(cfg, "") as com.fenrir.manager.data.remote.RemoteFetchResult.Failure
+            assertEquals(com.fenrir.manager.data.remote.RemoteErrorKind.AUTH_INVALID, fail.errorKind)
+            assertTrue(fail.message.contains("GITHUB_READ_TOKEN"))
+        }
+
+        // 200 empty apps list -> EMPTY_CATALOGUE
+        LoopbackHttpServer { _, out, _ ->
+            val body = """{"schemaVersion":1,"vaultName":"Empty","apps":[]}"""
+            val head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+            out.write(head.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+        }.use { server ->
+            val client = com.fenrir.manager.data.remote.FenrirRemoteClient()
+            val cfg = com.fenrir.manager.data.model.BackendConfig(
+                mode = com.fenrir.manager.data.model.BackendMode.CATALOGUE_JSON,
+                catalogueUrl = "http://127.0.0.1:${server.port}/catalogue.json"
+            )
+            val fail = client.fetchCatalogue(cfg, "") as com.fenrir.manager.data.remote.RemoteFetchResult.Failure
+            assertEquals(com.fenrir.manager.data.remote.RemoteErrorKind.EMPTY_CATALOGUE, fail.errorKind)
+        }
+    }
 }

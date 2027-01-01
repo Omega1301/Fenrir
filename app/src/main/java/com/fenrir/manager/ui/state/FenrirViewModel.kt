@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.fenrir.manager.BuildConfig
 import com.fenrir.manager.FenrirApplication
 import com.fenrir.manager.data.apk.ApkVerifier
 import com.fenrir.manager.data.apk.ChecksumUtils
@@ -38,6 +39,7 @@ import com.fenrir.manager.data.model.VaultApp
 import com.fenrir.manager.data.notifications.NotificationHelper
 import com.fenrir.manager.data.notifications.VaultSyncWorker
 import com.fenrir.manager.data.remote.FenrirRemoteClient
+import com.fenrir.manager.data.remote.RemoteErrorKind
 import com.fenrir.manager.data.remote.RemoteFetchResult
 import com.fenrir.manager.data.security.SecureVaultStore
 import com.fenrir.manager.data.storage.VaultRepository
@@ -66,6 +68,7 @@ data class FenrirUiState(
     val backendConfig: BackendConfig = BackendConfig(),
     val syncStatus: SyncStatus = SyncStatus.LOCAL_ONLY,
     val syncMessage: String = "",
+    val syncErrorKind: RemoteErrorKind? = null,
     val searchQuery: String = "",
     val selectedCategory: String = "All",
     val sortOption: StoreSortOption = StoreSortOption.RECENTLY_UPDATED,
@@ -163,7 +166,12 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
             val notifSettings = withContext(Dispatchers.IO) { repo.loadNotificationSettings() }
             val loadedBackend = withContext(Dispatchers.IO) { repo.loadBackendConfig() }
             val hasToken = secureStore.hasApiToken()
-            val updatedBackend = loadedBackend.copy(hasAuthToken = hasToken)
+            val proxyCandidate = preferredProxyConfig(loadedBackend, hasToken)
+            val updatedBackend = (proxyCandidate ?: loadedBackend).copy(hasAuthToken = hasToken)
+            if (proxyCandidate != null) {
+                withContext(Dispatchers.IO) { repo.saveBackendConfig(proxyCandidate) }
+                VaultSyncWorker.schedule(app, notifSettings.backgroundCheckHours)
+            }
             val trackedPackages = (catalogue.apps.map { it.packageName } + FenrirRemoteClient.DEFAULT_FENRIR_PACKAGE).distinct()
             val installed = withContext(Dispatchers.IO) {
                 tracker.getInstalledMap(trackedPackages)
@@ -484,16 +492,37 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun preferredProxyConfig(current: BackendConfig, hasToken: Boolean): BackendConfig? {
+        val rawProxy = BuildConfig.RELEASE_PROXY_URL.trim().trimEnd('/')
+        if (rawProxy.isBlank()) return null
+        val catalogueUrl = if (rawProxy.endsWith("/catalogue.json")) rawProxy else "$rawProxy/catalogue.json"
+        val isUnauthDefaultGitHub = current.mode == BackendMode.GITHUB_RELEASES &&
+            (current.githubRepo.isBlank() || current.githubRepo.equals(FenrirRemoteClient.DEFAULT_FENRIR_REPO, ignoreCase = true)) &&
+            !hasToken
+        return if (current.mode == BackendMode.LOCAL_ONLY || isUnauthDefaultGitHub) {
+            current.copy(
+                mode = BackendMode.CATALOGUE_JSON,
+                catalogueUrl = catalogueUrl,
+                requireHttps = true,
+                lastSyncError = ""
+            )
+        } else {
+            null
+        }
+    }
+
     fun connectFenrirAlgizFeed() {
-        val next = _uiState.value.backendConfig.copy(
-            mode = BackendMode.GITHUB_RELEASES,
-            githubRepo = FenrirRemoteClient.DEFAULT_FENRIR_REPO,
-            lastSyncError = ""
-        )
+        val current = _uiState.value.backendConfig
+        val next = preferredProxyConfig(current.copy(mode = BackendMode.LOCAL_ONLY), secureStore.hasApiToken())
+            ?: current.copy(
+                mode = BackendMode.GITHUB_RELEASES,
+                githubRepo = FenrirRemoteClient.DEFAULT_FENRIR_REPO,
+                lastSyncError = ""
+            )
         viewModelScope.launch {
             withContext(Dispatchers.IO) { repo.saveBackendConfig(next) }
             VaultSyncWorker.schedule(app, _uiState.value.notificationSettings.backgroundCheckHours)
-            _uiState.update { it.copy(backendConfig = next) }
+            _uiState.update { it.copy(backendConfig = next, syncErrorKind = null) }
             syncWithBackend()
         }
     }
@@ -557,13 +586,25 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Remote Sync ----
 
     fun syncWithBackend() {
-        val config = _uiState.value.backendConfig
+        val currentConfig = _uiState.value.backendConfig
+        val upgraded = preferredProxyConfig(currentConfig, secureStore.hasApiToken())
+        val config = upgraded ?: currentConfig
         if (config.mode == BackendMode.LOCAL_ONLY) {
-            emitMessage("Configure a remote backend in Admin → Backend first.")
+            emitMessage("Configure a release proxy URL in Admin → Backend (or deploy render.yaml).")
             return
         }
         viewModelScope.launch {
-            _uiState.update { it.copy(syncStatus = SyncStatus.SYNCING, syncMessage = "Connecting to vault...") }
+            if (upgraded != null) {
+                withContext(Dispatchers.IO) { repo.saveBackendConfig(upgraded) }
+                _uiState.update { it.copy(backendConfig = upgraded) }
+            }
+            _uiState.update {
+                it.copy(
+                    syncStatus = SyncStatus.SYNCING,
+                    syncMessage = "Checking for updates...",
+                    syncErrorKind = null
+                )
+            }
             val result = remoteClient.fetchCatalogue(config, secureStore.getApiToken())
             when (result) {
                 is RemoteFetchResult.Failure -> {
@@ -573,7 +614,8 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             backendConfig = failedConfig,
                             syncStatus = SyncStatus.ERROR,
-                            syncMessage = result.message
+                            syncMessage = result.message,
+                            syncErrorKind = result.errorKind
                         )
                     }
                     emitMessage(result.message)
@@ -587,6 +629,7 @@ class FenrirViewModel(application: Application) : AndroidViewModel(application) 
                         val pkgs = (merged.document.apps.map { it.packageName } + FenrirRemoteClient.DEFAULT_FENRIR_PACKAGE).distinct()
                         tracker.getInstalledMap(pkgs)
                     }
+                    _uiState.update { it.copy(syncErrorKind = null) }
 
                     val notifItems = _uiState.value.notifications.toMutableList()
                     val prefs = _uiState.value.notificationSettings

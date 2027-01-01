@@ -78,6 +78,8 @@ jobs:
         run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Build APK
+        env:
+          FENRIR_RELEASE_PROXY_URL: ${{ vars.FENRIR_RELEASE_PROXY_URL }}
         run: |
           if [ "$SIGNING_MODE" = "persistent" ]; then
             ./gradlew assembleRelease --stacktrace
