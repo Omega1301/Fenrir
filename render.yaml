@@ -11,7 +11,7 @@ services:
       - key: GITHUB_REPO
         value: Omega1301/JARVIS
       - key: GITHUB_READ_TOKEN
-        sync: false
+        value: ""
       - key: CACHE_TTL_MS
         value: "60000"
       - key: PORT
