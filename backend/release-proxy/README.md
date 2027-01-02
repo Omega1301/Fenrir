@@ -1,6 +1,6 @@
 # FENRIR Release Proxy Backend (Zero PAT in APK)
 
-Why this exists: GitHub returns HTTP **404** for private repositories (like `Omega1301/Fenrir-Algiz`) whenever a client calls the API without authentication. Instead of embedding a permanent GitHub PAT inside the Android APK, deploy this tiny zero-dependency Node.js proxy to hold a **read-only fine-grained token (`Contents: Read`)** strictly server-side.
+Why this exists: GitHub returns HTTP **404** for private repositories (like `Omega1301/JARVIS`) whenever a client calls the API without authentication. Instead of embedding a permanent GitHub PAT inside the Android APK, deploy this tiny zero-dependency Node.js proxy to hold a **read-only fine-grained token (`Contents: Read`)** strictly server-side.
 
 ## Endpoints
 - `GET /health` — liveness + config check (never prints secret values).
@@ -9,14 +9,14 @@ Why this exists: GitHub returns HTTP **404** for private repositories (like `Ome
 
 ## Minimum Token Permission
 Create a GitHub **Fine-grained Personal Access Token** scoped ONLY to:
-- Repository: `Omega1301/Fenrir-Algiz`
+- Repository: `Omega1301/JARVIS`
 - Permission: `Contents: Read-only` (metadata read is included automatically).
 
 ## Deploy Option 1 — Render Free Tier (Recommended Blueprint)
 A ready-to-use `render.yaml` Blueprint is included at the repository root.
 1. Open Render Dashboard → **New → Blueprint** → connect `Omega1301/Fenrir` (branch `rewrite`).
-2. Render creates web service `fenrir-release-proxy` (`plan: free`, Docker, health check `/health`).
-3. Set `GITHUB_READ_TOKEN` (fine-grained PAT, `Contents: Read` only on `Omega1301/Fenrir-Algiz`) in Render Environment Variables.
+2. Render creates web service `jarvis-release-proxy` (`plan: free`, Docker, health check `/health`).
+3. Set `GITHUB_READ_TOKEN` (fine-grained PAT, `Contents: Read` only on `Omega1301/JARVIS`) in Render Environment Variables.
 4. Once live, verify:
    - `curl https://<your-render-host>.onrender.com/health`
    - `curl https://<your-render-host>.onrender.com/catalogue.json`
@@ -24,11 +24,11 @@ A ready-to-use `render.yaml` Blueprint is included at the repository root.
 
 ## Deploy Option 2 — Cloud Run
 ```bash
-gcloud run deploy fenrir-release-proxy \
+gcloud run deploy jarvis-release-proxy \
   --source backend/release-proxy \
   --region us-east1 \
   --allow-unauthenticated \
-  --set-env-vars GITHUB_REPO=Omega1301/Fenrir-Algiz \
+  --set-env-vars GITHUB_REPO=Omega1301/JARVIS \
   --set-secrets GITHUB_READ_TOKEN=fenrir-github-read-token:latest
 ```
 
@@ -38,7 +38,7 @@ gcloud run deploy fenrir-release-proxy \
 3. Enter `https://<your-proxy-host>/catalogue.json`.
 4. Tap **Save Backend Settings → Test & Sync Now**.
 
-Every future release published to `Omega1301/Fenrir-Algiz` becomes automatically discoverable and updatable inside FENRIR Manager with zero manual APK handling and zero PAT stored in the APK.
+Every future release published to `Omega1301/JARVIS` becomes discoverable and updatable inside FENRIR Manager. The proxy keeps the GitHub PAT server-side; the Manager's proxy bearer key is entered in Admin → Backend and stored using Android Keystore.
 
 ## Local Test
 ```bash
