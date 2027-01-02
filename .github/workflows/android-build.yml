@@ -2,7 +2,7 @@ name: FENRIR Manager APK
 
 on:
   push:
-    branches: [rewrite]
+    branches: [rewrite, jarvis-release-feed]
   pull_request:
     branches: [rewrite]
   workflow_dispatch:
