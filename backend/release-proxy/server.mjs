@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
  * FENRIR Manager — Minimal Zero-PAT Release Proxy Backend
  *
  * Keeps a read-only GitHub credential (GITHUB_READ_TOKEN, Contents: Read) strictly
- * server-side so private repositories (like Omega1301/Fenrir-Algiz) can be discovered
+ * server-side so private repositories (like Omega1301/JARVIS) can be discovered
  * and updated by FENRIR Manager without ever embedding a PAT inside the Android APK.
  *
  * Endpoints:
@@ -15,7 +15,7 @@ import { Readable } from "node:stream";
  */
 
 export function createReleaseProxyServer(options = {}) {
-  const githubRepo = (options.githubRepo ?? process.env.GITHUB_REPO ?? "Omega1301/Fenrir-Algiz").trim();
+  const githubRepo = (options.githubRepo ?? process.env.GITHUB_REPO ?? "Omega1301/JARVIS").trim();
   const githubToken = (options.githubToken ?? process.env.GITHUB_READ_TOKEN ?? "").trim();
   const githubApiBase = (options.githubApiBase ?? process.env.GITHUB_API_BASE ?? "https://api.github.com").replace(/\/+$/, "");
   const proxyApiKey = (options.proxyApiKey ?? process.env.PROXY_API_KEY ?? "").trim();
@@ -46,7 +46,7 @@ export function createReleaseProxyServer(options = {}) {
   function ghHeaders(accept) {
     const headers = {
       Accept: accept,
-      "User-Agent": "FENRIR-Release-Proxy/1.0",
+      "User-Agent": "JARVIS-Release-Proxy/1.0",
     };
     if (githubToken) {
       headers.Authorization = `Bearer ${githubToken}`;
