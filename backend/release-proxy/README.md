@@ -16,7 +16,7 @@ Create a GitHub **Fine-grained Personal Access Token** scoped ONLY to:
 A ready-to-use `render.yaml` Blueprint is included at the repository root.
 1. Open Render Dashboard → **New → Blueprint** → connect `Omega1301/Fenrir` (branch `rewrite`).
 2. Render creates web service `jarvis-release-proxy` (`plan: free`, Docker, health check `/health`).
-3. Set `GITHUB_READ_TOKEN` (fine-grained PAT, `Contents: Read` only on `Omega1301/JARVIS`) in Render Environment Variables.
+3. Set `GITHUB_READ_TOKEN` (fine-grained PAT, `Contents: Read-only` only on `Omega1301/JARVIS`) in Render Environment Variables. No proxy API key is required: the service exposes read-only release assets from this fixed repository and does not permit arbitrary asset proxying.
 4. Once live, verify:
    - `curl https://<your-render-host>.onrender.com/health`
    - `curl https://<your-render-host>.onrender.com/catalogue.json`
