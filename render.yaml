@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: fenrir-release-proxy
+    name: jarvis-release-proxy
     runtime: docker
     plan: free
     rootDir: backend/release-proxy
@@ -9,11 +9,9 @@ services:
     autoDeploy: true
     envVars:
       - key: GITHUB_REPO
-        value: Omega1301/Fenrir-Algiz
+        value: Omega1301/JARVIS
       - key: GITHUB_READ_TOKEN
-        sync: false
-      - key: PROXY_API_KEY
-        sync: false
+        value: ""
       - key: CACHE_TTL_MS
         value: "60000"
       - key: PORT

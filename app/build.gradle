@@ -32,7 +32,7 @@ android {
         versionCode envOrProp('FENRIR_MANAGER_VERSION_CODE', '2').toInteger()
         versionName envOrProp('FENRIR_MANAGER_VERSION_NAME', '1.0.0')
 
-        def proxyUrl = envOrProp('FENRIR_RELEASE_PROXY_URL', '')
+        def proxyUrl = envOrProp('FENRIR_RELEASE_PROXY_URL', 'https://jarvis-release-proxy-gzow.onrender.com')
         buildConfigField 'String', 'RELEASE_PROXY_URL', "\"${proxyUrl.replace('"', '\\"')}\""
         buildConfigField 'boolean', 'PERSISTENT_SIGNING_CONFIGURED', "${hasMgrKeystore}"
 
